@@ -1,7 +1,8 @@
 import http from 'node:http';
 import net from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { GuardCore, exactDecide, type Decision } from './guardCore';
+import { GuardCore, type Decision } from './guardCore';
+import { checkUpstream } from './guardRules';
 
 // "staging" serves HTTP, a raw TCP echo (for CONNECT) and a WebSocket-style upgrade echo.
 // "prod" counts every connection: any leak through or around the guard shows up as a hit.
@@ -12,10 +13,15 @@ let echoPort: number;
 let prod: http.Server;
 let prodPort: number;
 let prodHits = 0;
+let stagingHits = 0;
 const serverSockets = new Set<net.Socket>();
 const lastStagingHeaders: http.IncomingHttpHeaders[] = [];
 const resolveMap: Record<string, string> = { 'staging.qa.test': '127.0.0.1', 'prod.qa.test': '127.0.0.1' };
+// The test servers listen on loopback but stand in for public hosts: the default address check sees
+// them as a public documentation address. The real check on loopback is tested below.
+const asPublic = (a: string, h: string, r: { allow: string[]; deny: string[] }) => checkUpstream(a === '127.0.0.1' ? '203.0.113.10' : a, h, r);
 const resolve = async (h: string) => {
+  if (net.isIP(h)) return h;
   const a = resolveMap[h];
   if (!a) throw new Error('ENOTFOUND');
   return a;
@@ -23,6 +29,7 @@ const resolve = async (h: string) => {
 
 beforeAll(async () => {
   staging = http.createServer((req, res) => {
+    stagingHits++;
     lastStagingHeaders.push(req.headers);
     res.end(`staging ${req.method} ${req.url}`);
   });
@@ -48,7 +55,7 @@ let guard: GuardCore;
 let decisions: Decision[];
 const startGuard = async (listeners = 1, extra: Partial<ConstructorParameters<typeof GuardCore>[0]> = {}) => {
   decisions = [];
-  guard = new GuardCore({ resolve, onDecision: (d) => decisions.push(d), ...extra });
+  guard = new GuardCore({ resolve, checkAddress: asPublic, onDecision: (d) => decisions.push(d), ...extra });
   return guard.start({ scope: 'run-1', allow: ['staging.qa.test'], deny: [], listeners });
 };
 afterEach(async () => {
@@ -150,7 +157,7 @@ describe('HTTP through the guard', () => {
   });
 
   it('an allowed host that does not resolve is denied', async () => {
-    const g = new GuardCore({ resolve, onDecision: () => undefined });
+    const g = new GuardCore({ resolve, checkAddress: asPublic, onDecision: () => undefined });
     const { ports } = await g.start({ scope: 'run-x', allow: ['nowhere.qa.test'], deny: [], listeners: 1 });
     expect((await viaProxy(ports[0]!, 'http://nowhere.qa.test/')).status).toBe(403);
     await g.stop('run-x');
@@ -228,11 +235,79 @@ describe('scope lifecycle', () => {
   });
 });
 
-describe('exactDecide (default until C-09c)', () => {
-  it('exact, case-insensitive; deny wins; everything else denied', () => {
-    expect(exactDecide('Staging.QA.test', { allow: ['staging.qa.test'], deny: [] }).allow).toBe(true);
-    expect(exactDecide('evil-staging.qa.test', { allow: ['staging.qa.test'], deny: [] }).allow).toBe(false);
-    expect(exactDecide('sub.staging.qa.test', { allow: ['staging.qa.test'], deny: [] }).allow).toBe(false);
-    expect(exactDecide('staging.qa.test', { allow: ['staging.qa.test'], deny: ['staging.qa.test'] }).allow).toBe(false);
+describe('host rules through the proxy (real defaults, C-09c)', () => {
+  let g: GuardCore;
+  let log: Decision[];
+  const begin = async (allow: string[], deny: string[] = [], resolver: (h: string) => Promise<string | string[]> = resolve) => {
+    log = [];
+    g = new GuardCore({ resolve: resolver, onDecision: (d) => log.push(d) });
+    return (await g.start({ scope: 'rules', allow, deny, listeners: 1 })).ports[0]!;
+  };
+  afterEach(async () => {
+    for (const s of g?.scopeNames() ?? []) await g.stop(s);
+  });
+
+  it('an allowed name that resolves to loopback is refused and never reaches the server (rebinding)', async () => {
+    const before = stagingHits;
+    const port = await begin(['staging.qa.test']);
+    const r = await viaProxy(port, `http://staging.qa.test:${stagingPort}/`);
+    expect(r.status).toBe(403);
+    expect(stagingHits).toBe(before);
+    expect(log.at(-1)).toMatchObject({ host: 'staging.qa.test', decision: 'deny', reason: 'loopback address 127.0.0.1 refused' });
+    const c = await connect(port, `staging.qa.test:${echoPort}`);
+    expect(c.status).toBe(403);
+    c.socket.destroy();
+  });
+
+  it('IP literals in any spelling are denied unless listed, and logged in canonical form', async () => {
+    const port = await begin(['staging.qa.test']);
+    for (const h of ['127.0.0.1', '127.1', '2130706433', '0x7f.0.0.1', '[::1]', '[::ffff:127.0.0.1]']) {
+      const r = await viaProxy(port, `http://${h}:${stagingPort}/`);
+      expect(r.status, h).toBe(403);
+    }
+    expect(log.map((d) => d.host)).toEqual(['127.0.0.1', '127.0.0.1', '127.0.0.1', '127.0.0.1', '::1', '::ffff:7f00:1']);
+    const c = await connect(port, `127.1:${echoPort}`);
+    expect(c).toMatchObject({ status: 403, body: 'Blocked by production guard: 127.0.0.1' });
+    c.socket.destroy();
+  });
+
+  it('an IDNA rule entry matches the punycode host a browser sends', async () => {
+    const port = await begin(['Bücher.QA.test', '127.0.0.1'], [], async () => '127.0.0.1');
+    expect((await viaProxy(port, `http://xn--bcher-kva.qa.test:${stagingPort}/`)).status).toBe(200);
+    expect(log.at(-1)).toMatchObject({ host: 'xn--bcher-kva.qa.test', decision: 'allow' });
+  });
+
+  it('with several addresses, the guard connects to the first one that passes the check', async () => {
+    const before = stagingHits;
+    const port = await begin(['staging.qa.test', '127.0.0.1'], [], async () => ['::1', '127.0.0.1']);
+    expect((await viaProxy(port, `http://staging.qa.test:${stagingPort}/`)).status).toBe(200);
+    expect(stagingHits).toBe(before + 1);
+    const port2 = (await g.start({ scope: 'rules-2', allow: ['staging.qa.test'], deny: [], listeners: 1 })).ports[0]!;
+    expect((await viaProxy(port2, `http://staging.qa.test:${stagingPort}/`)).status).toBe(403);
+    expect(log.at(-1)).toMatchObject({ scope: 'rules-2', decision: 'deny', reason: 'loopback address ::1 refused' });
+  });
+
+  it('a listed loopback address is reachable (the only way to allow one)', async () => {
+    const port = await begin(['127.0.0.1']);
+    expect((await viaProxy(port, `http://127.1:${stagingPort}/`)).status).toBe(200);
+  });
+
+  it('wildcards cover subdomains only; deny wins; case, trailing dot and IDNA are normalised', async () => {
+    const before = prodHits;
+    const anyLoopback = async () => '127.0.0.1';
+    const port = await begin(['*.qa.test', '127.0.0.1'], ['prod.qa.test'], anyLoopback);
+    expect((await viaProxy(port, `http://STAGING.qa.test.:${stagingPort}/`)).status).toBe(200);
+    expect((await viaProxy(port, `http://xn--bcher-kva.qa.test:${stagingPort}/`)).status).toBe(200); // browsers send punycode
+    expect((await viaProxy(port, `http://qa.test:${stagingPort}/`)).status).toBe(403);
+    expect((await viaProxy(port, `http://evilqa.test:${stagingPort}/`)).status).toBe(403);
+    expect((await viaProxy(port, `http://PROD.qa.test.:${prodPort}/`)).status).toBe(403);
+    expect(prodHits).toBe(before);
+    expect(log.map((d) => `${d.host} ${d.decision}`)).toEqual([
+      'staging.qa.test allow',
+      'xn--bcher-kva.qa.test allow',
+      'qa.test deny',
+      'evilqa.test deny',
+      'prod.qa.test deny',
+    ]);
   });
 });

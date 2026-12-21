@@ -4,16 +4,18 @@
 // - Handles absolute-form HTTP, CONNECT tunnels (HTTPS, anything over TLS) and HTTP upgrades (WebSocket).
 //   Everything else is refused: origin-form requests (the listener is not a web server) and absolute
 //   https:// URIs (browsers tunnel HTTPS with CONNECT; the guard never originates TLS).
-// - Every decision goes through `decide` (default: exact names only, deny wins, anything else denied,
-//   so a missing rule means blocked). For allowed hosts every resolved address then goes through
-//   `checkAddress`. NOTE: until C-09c, `checkAddress` refuses nothing (no loopback/private-upstream check
-//   yet); no feature uses the guard before C-09c is done.
+// - Every host is canonicalised first (guardRules.normalizeHost: lower case, IDNA, IPv4 shorthand);
+//   an invalid host is denied. The canonical host goes through `decide` (default guardRules.decideHost:
+//   exact or "*." suffix, IP literals only if listed, deny wins, anything else denied). For an allowed
+//   host the resolved address goes through `checkAddress` (default guardRules.checkUpstream: no
+//   loopback/private/link-local upstream unless listed), and the guard connects to exactly that address.
 // - Fail closed: if this process dies, its listeners vanish and browsers get ERR_PROXY_CONNECTION_FAILED
 //   with no direct fallback (S-06 f); the main process stops the run (GuardService).
 import { lookup as dnsLookup } from 'node:dns/promises';
 import http from 'node:http';
 import net from 'node:net';
 import type { Duplex } from 'node:stream';
+import { checkUpstream, decideHost, normalizeHost } from './guardRules';
 
 export type RequestKind = 'http' | 'connect' | 'websocket';
 export interface Decision {
@@ -41,12 +43,12 @@ export interface ScopeSummary {
 }
 
 export interface GuardCoreOptions {
-  /** Host decision (C-09c). Default: exact, lower-case match; deny wins; anything else denied. */
+  /** Host decision for a canonical host. Default: guardRules.decideHost. */
   decide?: (host: string, scope: { allow: string[]; deny: string[] }) => { allow: boolean; reason?: string };
-  /** Resolve a host to an address (default: DNS). */
-  resolve?: (host: string) => Promise<string>;
-  /** Refuse resolved addresses (C-09c). Return a reason to refuse. Default: refuse nothing (C-09a only). */
-  checkAddress?: (address: string, host: string, scope: { allow: string[] }) => string | null;
+  /** Resolve a host to its addresses, in preference order (default: DNS, all addresses). */
+  resolve?: (host: string) => Promise<string | string[]>;
+  /** Refuse a resolved address; return a reason to refuse. Default: guardRules.checkUpstream. */
+  checkAddress?: (address: string, host: string, scope: { allow: string[]; deny: string[] }) => string | null;
   onDecision?: (d: Decision) => void;
   connectTimeoutMs?: number;
   idleTimeoutMs?: number;
@@ -57,13 +59,8 @@ const SCOPE_RE = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,80}$/;
 const MAX_LISTENERS = 32;
 
 export const blockedMessage = (host: string) => `Blocked by production guard: ${host}`;
-
-/** Strict default: exact lower-case host match, deny wins. C-09c replaces this with the full matcher. */
-export function exactDecide(host: string, s: { allow: string[]; deny: string[] }): { allow: boolean; reason?: string } {
-  const h = host.toLowerCase();
-  if (s.deny.some((d) => d.toLowerCase() === h)) return { allow: false, reason: 'denied' };
-  return s.allow.some((a) => a.toLowerCase() === h) ? { allow: true } : { allow: false, reason: 'not allowed' };
-}
+/** The host as the QA should see it: canonical (punycode, dotted IPv4) when valid. */
+const shownHost = (h: string) => normalizeHost(h) ?? h.replace(/[^\x21-\x7e]/g, '?').slice(0, 253);
 
 interface Scope {
   opts: ScopeOptions;
@@ -133,7 +130,7 @@ export class GuardCore {
       const target = parseAbsolute(req.url);
       if (!target) return refuse(res, 400, 'The guard proxy only accepts proxy requests for http:// URLs.');
       void this.allowAndResolve(scope, port(), target.host, target.port, 'http').then((r) => {
-        if (!r.ok) return refuse(res, 403, blockedMessage(target.host));
+        if (!r.ok) return refuse(res, 403, blockedMessage(shownHost(target.host)));
         const up = http.request({
           host: r.address, port: target.port, method: req.method, path: target.path,
           headers: { ...cleanHeaders(req.headers), host: target.hostHeader }, setHost: false, timeout: this.o.connectTimeoutMs ?? 15_000,
@@ -154,7 +151,7 @@ export class GuardCore {
       const t = parseAuthority(req.url ?? '');
       if (!t) return rawRefuse(sock, 400, 'bad CONNECT target');
       void this.allowAndResolve(scope, port(), t.host, t.port, 'connect').then((r) => {
-        if (!r.ok) return rawRefuse(sock, 403, blockedMessage(t.host));
+        if (!r.ok) return rawRefuse(sock, 403, blockedMessage(shownHost(t.host)));
         const up = net.connect({ host: r.address, port: t.port, timeout: this.o.connectTimeoutMs ?? 15_000 });
         track(up);
         up.once('connect', () => {
@@ -178,7 +175,7 @@ export class GuardCore {
       const target = parseAbsolute(req.url);
       if (!target) return rawRefuse(sock, 400, 'bad upgrade target');
       void this.allowAndResolve(scope, port(), target.host, target.port, 'websocket').then((r) => {
-        if (!r.ok) return rawRefuse(sock, 403, blockedMessage(target.host));
+        if (!r.ok) return rawRefuse(sock, 403, blockedMessage(shownHost(target.host)));
         const up = net.connect({ host: r.address, port: target.port, timeout: this.o.connectTimeoutMs ?? 15_000 });
         track(up);
         up.once('connect', () => {
@@ -204,8 +201,10 @@ export class GuardCore {
   }
 
   /** Decide the host, then resolve and check the address. Records the decision. */
-  private async allowAndResolve(scope: Scope, port: number, host: string, targetPort: number, kind: RequestKind): Promise<{ ok: true; address: string } | { ok: false }> {
+  private async allowAndResolve(scope: Scope, port: number, rawHost: string, targetPort: number, kind: RequestKind): Promise<{ ok: true; address: string } | { ok: false }> {
     const rules = { allow: scope.opts.allow, deny: scope.opts.deny };
+    // Decide, resolve, log and report on the canonical host only.
+    const host = shownHost(rawHost);
     const record = (decision: 'allow' | 'deny', reason?: string) => {
       const d: Decision = { scope: scope.opts.scope, port, host, targetPort, kind, decision, reason, ts: Date.now() };
       if (decision === 'allow') scope.contacted.add(host);
@@ -222,30 +221,43 @@ export class GuardCore {
       }
     };
     if (!this.scopes.has(scope.opts.scope)) return { ok: false }; // stopped meanwhile
-    const verdict = (this.o.decide ?? exactDecide)(host, rules);
+    if (normalizeHost(rawHost) === null) {
+      record('deny', 'invalid host');
+      return { ok: false };
+    }
+    const verdict = (this.o.decide ?? decideHost)(host, rules);
     if (!verdict.allow) {
       record('deny', verdict.reason);
       return { ok: false };
     }
-    let address: string;
+    let addresses: string[];
     try {
-      address = await (this.o.resolve ?? defaultResolve)(host);
+      const r = await (this.o.resolve ?? defaultResolve)(host);
+      addresses = Array.isArray(r) ? r : [r];
     } catch {
+      addresses = [];
+    }
+    if (addresses.length === 0) {
       record('deny', 'could not resolve');
       return { ok: false };
     }
-    const refused = this.o.checkAddress?.(address, host, rules) ?? null;
-    if (refused) {
-      record('deny', refused);
-      return { ok: false };
+    // Connect to the first address that passes the check, and only to that one (no second lookup).
+    let firstRefusal: string | null = null;
+    for (const address of addresses) {
+      const refused = (this.o.checkAddress ?? checkUpstream)(address, host, rules);
+      if (!refused) {
+        record('allow');
+        return { ok: true, address };
+      }
+      firstRefusal ??= refused;
     }
-    record('allow');
-    return { ok: true, address };
+    record('deny', firstRefusal ?? 'refused');
+    return { ok: false };
   }
 }
 
-async function defaultResolve(host: string): Promise<string> {
-  return (await dnsLookup(host)).address;
+async function defaultResolve(host: string): Promise<string[]> {
+  return (await dnsLookup(host, { all: true })).map((a) => a.address);
 }
 
 function parseAbsolute(url: string | undefined): { host: string; port: number; path: string; hostHeader: string } | null {
