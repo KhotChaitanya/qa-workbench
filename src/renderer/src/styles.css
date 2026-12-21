@@ -8,3 +8,16 @@ body { margin: 0; }
 .content { padding: 24px; overflow: auto; }
 .muted { color: #777; }
 .status { font-size: 12px; color: #666; padding: 6px 12px; border-top: 1px solid #e5e5e5; }
+
+.setup { max-width: 640px; display: grid; gap: 14px; }
+.field { display: grid; gap: 6px; }
+.field > span:first-child { font-weight: 600; font-size: 13px; }
+.field input { font: inherit; padding: 8px 10px; border: 1px solid #ccc; border-radius: 6px; }
+.folder-row { display: flex; gap: 8px; align-items: center; }
+.folder-row code { flex: 1; padding: 8px 10px; background: #f5f5f7; border-radius: 6px; overflow-wrap: anywhere; }
+button { font: inherit; padding: 8px 14px; border: 1px solid #ccc; border-radius: 6px; background: #fff; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; justify-self: start; }
+button:disabled { opacity: 0.5; cursor: default; }
+.tabs .tab { border-radius: 0; border-width: 0 0 2px 0; }
+.error { color: #b00020; margin: 0; }
+.warnings { background: #fff8e1; border: 1px solid #f0c36d; border-radius: 6px; padding: 4px 12px; margin-bottom: 16px; font-size: 13px; }

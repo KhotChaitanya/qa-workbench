@@ -3,10 +3,42 @@
 import { z } from 'zod';
 import type { Channel } from './channels';
 
+const empty = z.object({}).strict();
+const qaIdentity = z.object({ name: z.string().trim().min(1).max(200), code: z.string().regex(/^[A-Za-z0-9]{2,8}$/) }).strict();
+const candidateCheck = z.union([
+  z.object({ ok: z.literal(true), state: z.enum(['missing', 'empty', 'existing']) }),
+  z.object({ ok: z.literal(false), reason: z.string() }),
+]);
+const dataFolderStatus = z.object({
+  defaultDataRoot: z.string(),
+  dataRoot: z.string().nullable(),
+  initialized: z.boolean(),
+  qaIdentity: qaIdentity.nullable(),
+  error: z.string().nullable(),
+  warnings: z.array(
+    z.union([
+      z.object({ kind: z.literal('synced-folder'), provider: z.string() }),
+      z.object({ kind: z.literal('claude-md'), path: z.string() }),
+    ]),
+  ),
+});
+export type DataFolderStatusDto = z.infer<typeof dataFolderStatus>;
+
 export const ipcSchemas = {
   'app.info': {
-    request: z.object({}).strict(),
+    request: empty,
     response: z.object({ version: z.string(), platform: z.string(), electron: z.string(), packaged: z.boolean(), sqlite: z.string() }),
+  },
+  'dataFolder.status': { request: empty, response: dataFolderStatus },
+  /** Opens the system folder picker. The main process remembers the chosen path for dataFolder.initialize. */
+  'dataFolder.choose': {
+    request: empty,
+    response: z.union([z.object({ canceled: z.literal(true) }), z.object({ canceled: z.literal(false), path: z.string(), check: candidateCheck })]),
+  },
+  /** dataRoot must be the default folder or one returned by dataFolder.choose in this session. */
+  'dataFolder.initialize': {
+    request: z.object({ dataRoot: z.string().min(1).max(4096), qaIdentity: qaIdentity.optional() }).strict(),
+    response: z.union([z.object({ ok: z.literal(true), status: dataFolderStatus }), z.object({ ok: z.literal(false), reason: z.string() })]),
   },
 } as const satisfies Record<Channel, { request: z.ZodType; response: z.ZodType }>;
 

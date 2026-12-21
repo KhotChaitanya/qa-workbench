@@ -4,13 +4,14 @@ import Ajv2020 from 'ajv/dist/2020';
 import addFormatsImport from 'ajv-formats';
 import type { ErrorObject, ValidateFunction } from 'ajv';
 import type { FromSchema, JSONSchema } from 'json-schema-to-ts';
-import { appSchema, workbenchSchema } from './project';
+import { appConfigSchema, appSchema, workbenchSchema } from './project';
 import { accountsSchema, bugsLocalSchema, columnsSchema, deltaSchema, docManifestSchema, releaseManifestSchema, testCaseSchema } from './content';
 import { approvalSchema, proposalSchema, runSchema } from './records';
 
 export { SCHEMA_VERSION, ITEM_TYPES, PROPOSAL_TYPES } from './common';
 
 export const SCHEMAS = {
+  appConfig: appConfigSchema,
   workbench: workbenchSchema,
   app: appSchema,
   docManifest: docManifestSchema,
@@ -33,6 +34,7 @@ type In<S extends JSONSchema> = FromSchema<S, { parseIfThenElseKeywords: false; 
 
 /** Data after validation: fields with a schema default are always present. */
 export interface DataTypes {
+  appConfig: Out<typeof appConfigSchema>;
   workbench: Out<typeof workbenchSchema>;
   app: Out<typeof appSchema>;
   docManifest: Out<typeof docManifestSchema>;
@@ -48,6 +50,7 @@ export interface DataTypes {
 }
 /** Data accepted for writing: fields with a schema default may be omitted. */
 export interface DataInputTypes {
+  appConfig: In<typeof appConfigSchema>;
   workbench: In<typeof workbenchSchema>;
   app: In<typeof appSchema>;
   docManifest: In<typeof docManifestSchema>;

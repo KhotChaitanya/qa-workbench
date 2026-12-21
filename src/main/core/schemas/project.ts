@@ -1,6 +1,17 @@
 // workbench.yaml and app.yaml (FRS §22, FR-01, FR-13, FR-15, FR-17; design §3.2, §3.13).
 import { androidPackage, host, httpUrl, role, schemaVersion, shortText, slug } from './common';
 
+/** userData/config.json: app-private, never synced. Holds where the data folder is (FRS §3.2). */
+export const appConfigSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['schemaVersion', 'dataRoot'],
+  properties: {
+    schemaVersion,
+    dataRoot: { type: 'string', minLength: 1, maxLength: 1000 },
+  },
+} as const;
+
 const hostList = { type: 'array', uniqueItems: true, items: host } as const;
 
 export const workbenchSchema = {

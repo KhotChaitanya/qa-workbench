@@ -2,7 +2,9 @@
 import { app, BrowserWindow, session } from 'electron';
 import path from 'node:path';
 import { handleAppProtocol, registerAppScheme } from './appProtocol';
-import { registerIpc } from './ipc';
+import { DataFolderService } from './core/dataFolder/dataFolder';
+import { DataFolderGate } from './core/dataFolder/dataFolderGate';
+import { pickFolder, registerIpc } from './ipc';
 import { APP_ORIGIN, hasDebuggerSwitch, isPermissionAllowed, isTrustedRendererUrl } from './security/policy';
 
 // Dev server origin is trusted only in unpackaged development runs (electron-vite sets the variable).
@@ -62,7 +64,10 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(isPermissionAllowed(permission)));
     session.defaultSession.setPermissionCheckHandler((_wc, permission) => isPermissionAllowed(permission));
     handleAppProtocol(path.join(__dirname, '../renderer'));
-    registerIpc(devOrigin);
+    // The data folder must stay outside the app: the install folder when packaged, the repository in development.
+    const appDir = app.isPackaged ? path.dirname(app.getAppPath()) : app.getAppPath();
+    const dataFolder = new DataFolderService({ platform: process.platform, home: app.getPath('home'), env: process.env, userData: app.getPath('userData'), appDir });
+    registerIpc(devOrigin, { dataFolder: new DataFolderGate(dataFolder, pickFolder) });
     createWindow();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
