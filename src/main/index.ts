@@ -9,6 +9,7 @@ import { JobRunner } from './core/jobs/jobRunner';
 import { JobLogFiles } from './core/jobs/jobLogFile';
 import { PidRegistry } from './core/jobs/pidRegistry';
 import { killAllTrees } from './core/jobs/processTree';
+import { RunSecrets } from './core/jobs/runSecrets';
 import { pickFolder, registerIpc } from './ipc';
 import { APP_ORIGIN, hasDebuggerSwitch, isPermissionAllowed, isTrustedRendererUrl } from './security/policy';
 
@@ -75,7 +76,10 @@ if (!app.requestSingleInstanceLock()) {
     contents.on('will-attach-webview', (e) => e.preventDefault());
   });
 
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
+    // Test credentials a crashed run left behind are deleted before anything else starts (C-06d).
+    const runSecrets = new RunSecrets(path.join(app.getPath('userData'), 'run-secrets'));
+    await runSecrets.sweep().catch((e: unknown) => console.error('run-secrets sweep failed:', (e as Error).message));
     session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(isPermissionAllowed(permission)));
     session.defaultSession.setPermissionCheckHandler((_wc, permission) => isPermissionAllowed(permission));
     handleAppProtocol(path.join(__dirname, '../renderer'));
