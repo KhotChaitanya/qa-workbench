@@ -27,14 +27,17 @@ export interface SpawnTreeOptions {
   onStderr?: (line: string) => void;
   /** Keep stdin open for replies (OTP prompts). Default false: stdin is closed. */
   stdin?: boolean;
+  /** Wall-clock limit; when it passes the tree is stopped and ExitInfo.timedOut is set. */
+  timeoutMs?: number;
   platform?: NodeJS.Platform;
 }
 
 export interface ExitInfo {
   code: number | null;
   signal: NodeJS.Signals | null;
-  /** True when stop() (or the abort signal) ended the process. */
+  /** True when stop() (or the abort signal, or the timeout) ended the process. */
   stopped: boolean;
+  timedOut: boolean;
 }
 
 export interface ProcessTree {
@@ -59,13 +62,21 @@ export async function killAllTrees(): Promise<void> {
   await Promise.all([...live].map((kill) => kill().catch(() => undefined)));
 }
 
-/** pid -> {ppid, pgid} for every process, from `ps` (macOS and Linux). */
-export async function processTable(): Promise<Map<number, { ppid: number; pgid: number }>> {
-  const { stdout } = await execFileP('ps', ['-A', '-o', 'pid=,ppid=,pgid='], { maxBuffer: 16 * 1024 * 1024 });
-  const t = new Map<number, { ppid: number; pgid: number }>();
+export interface ProcEntry {
+  ppid: number;
+  pgid: number;
+  /** Start time as printed by `ps -o lstart` (second resolution): identity check against pid reuse. */
+  start: string;
+}
+export type ProcTable = Map<number, ProcEntry>;
+
+/** pid -> {ppid, pgid, start} for every process, from `ps` (macOS and Linux). */
+export async function processTable(): Promise<ProcTable> {
+  const { stdout } = await execFileP('ps', ['-A', '-o', 'pid=,ppid=,pgid=,lstart='], { maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } });
+  const t: ProcTable = new Map();
   for (const line of stdout.split('\n')) {
-    const [pid, ppid, pgid] = line.trim().split(/\s+/).map(Number);
-    if (pid && ppid !== undefined && pgid !== undefined && !Number.isNaN(ppid)) t.set(pid, { ppid, pgid });
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+    if (m) t.set(Number(m[1]), { ppid: Number(m[2]), pgid: Number(m[3]), start: m[4]! });
   }
   return t;
 }
@@ -145,7 +156,7 @@ export function spawnTree(command: string, args: string[], o: SpawnTreeOptions):
 
   const signalTree = async (sig: NodeJS.Signals, known: Set<number>): Promise<Set<number>> => {
     // Re-read the tree each time: new descendants may have started; known ones stay targeted.
-    const table = await processTable().catch(() => new Map<number, { ppid: number; pgid: number }>());
+    const table = await processTable().catch((): ProcTable => new Map());
     const { pids, groups } = pid !== undefined ? descendants(table, pid) : { pids: new Set<number>(), groups: new Set<number>() };
     for (const p of known) if (alive(p)) pids.add(p);
     for (const g of groups) send(-g, sig);
@@ -187,6 +198,12 @@ export function spawnTree(command: string, args: string[], o: SpawnTreeOptions):
   };
   live.add(forceKill);
 
+  let timedOut = false;
+  const timer = o.timeoutMs !== undefined ? setTimeout(() => {
+    timedOut = true;
+    void stop();
+  }, o.timeoutMs) : undefined;
+
   if (o.signal) {
     if (o.signal.aborted) void stop();
     else o.signal.addEventListener('abort', () => void stop(), { once: true });
@@ -194,6 +211,7 @@ export function spawnTree(command: string, args: string[], o: SpawnTreeOptions):
 
   const exited = (async (): Promise<ExitInfo> => {
     const r = await rootExit;
+    clearTimeout(timer);
     live.delete(forceKill);
     // The root may exit on its own while children it started live on: clean them up as well.
     if (!stopped && pid !== undefined && !win) {
@@ -203,7 +221,7 @@ export function spawnTree(command: string, args: string[], o: SpawnTreeOptions):
       }
     }
     if (stopping) await stopping;
-    return { ...r, stopped };
+    return { ...r, stopped, timedOut };
   })();
 
   return {

@@ -6,6 +6,8 @@ import { DataFolderService } from './core/dataFolder/dataFolder';
 import { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IndexService, type WorkerPort } from './core/index/indexService';
 import { JobRunner } from './core/jobs/jobRunner';
+import { JobLogFiles } from './core/jobs/jobLogFile';
+import { PidRegistry } from './core/jobs/pidRegistry';
 import { killAllTrees } from './core/jobs/processTree';
 import { pickFolder, registerIpc } from './ipc';
 import { APP_ORIGIN, hasDebuggerSwitch, isPermissionAllowed, isTrustedRendererUrl } from './security/policy';
@@ -86,8 +88,19 @@ if (!app.requestSingleInstanceLock()) {
     void dataFolder.status().then((s) => s.initialized && s.dataRoot && openIndex(s.dataRoot));
     app.on('will-quit', () => index.dispose());
 
-    // Jobs (C-06a). Job types are registered by the features that own them.
-    const jobs = new JobRunner({ isReadOnly: () => dataFolder.gate.readOnly });
+    // Jobs (C-06). Job types are registered by the features that own them.
+    // Orphans of a crashed earlier session are killed first (FRS §3.3).
+    const pids = new PidRegistry(path.join(app.getPath('userData'), 'jobs', 'pids'));
+    void pids.sweep().then(
+      (r) => r.killedGroups.length > 0 && console.warn(`killed ${r.killedGroups.length} orphaned process group(s) from an earlier session`),
+      () => undefined,
+    );
+    const jobLogs = new JobLogFiles(path.join(app.getPath('userData'), 'logs', 'jobs'));
+    const jobs = new JobRunner({
+      isReadOnly: () => dataFolder.gate.readOnly,
+      pids,
+      logSink: (job, line) => void jobLogs.append(job.type, job.id, line),
+    });
     let quitting = false;
     app.on('before-quit', (e) => {
       const busy = jobs.list().some((j) => j.status === 'queued' || j.status === 'running' || j.status === 'waiting-for-user');

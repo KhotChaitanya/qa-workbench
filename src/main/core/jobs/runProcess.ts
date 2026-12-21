@@ -1,6 +1,9 @@
-// Run a process tree as part of a job (C-06b): output goes to the job log, cancelling the job stops
-// the tree, and the job's process is reachable for replies (OTP) and SIGINT.
-import type { JobContext } from './jobRunner';
+// Run a process tree as part of a job (C-06b/c): output goes to the (masked) job log, cancelling the
+// job stops the tree, the tree is recorded in a PID file while it runs, and a timeout fails the job.
+
+/** Wall-clock limits (FRS FR-03 AC, design §4 row 1). */
+export const TIMEOUTS = { aiRoundMs: 15 * 60_000, gitMs: 5 * 60_000 } as const;
+import { JobError, type JobContext } from './jobRunner';
 import { spawnTree, type ExitInfo, type ProcessTree, type SpawnTreeOptions } from './processTree';
 
 export type RunProcessOptions = Omit<SpawnTreeOptions, 'signal' | 'onStdout' | 'onStderr'> & {
@@ -26,5 +29,10 @@ export async function runProcess(ctx: JobContext<unknown>, command: string, args
     },
   });
   onStart?.(tree);
-  return tree.exited;
+  const untrack = tree.pid > 0 ? await ctx.trackProcess(tree.pid) : null;
+  const exit = await tree.exited;
+  // A root that ended on its own must not leave recorded groups (browsers) behind.
+  await untrack?.({ killLeftovers: true });
+  if (exit.timedOut) throw new JobError(`timed out after ${Math.round((spawnOpts.timeoutMs ?? 0) / 1000)} s`);
+  return exit;
 }

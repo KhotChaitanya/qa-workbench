@@ -7,6 +7,8 @@
 //   Process spawning and tree kill are C-06b; timeouts, masking and orphan sweep are C-06c.
 // - A failing job, or a failing event listener, never throws out of the runner.
 import { randomUUID } from 'node:crypto';
+import { Masker } from './masker';
+import type { PidRegistry } from './pidRegistry';
 
 export type JobStatus = 'queued' | 'running' | 'waiting-for-user' | 'succeeded' | 'failed' | 'cancelled';
 const FINISHED: ReadonlySet<JobStatus> = new Set(['succeeded', 'failed', 'cancelled']);
@@ -47,8 +49,12 @@ export interface JobContext<P> {
   log(line: string): void;
   /** 0..1 */
   progress(value: number): void;
-  /** Ask the QA for input; the job shows as waiting-for-user until respond() or cancel. */
+  /** Ask the QA for input; the job shows as waiting-for-user until respond() or cancel. Secret answers are masked. */
   askUser(message: string, opts?: { secret?: boolean }): Promise<string>;
+  /** Mask this value (password, OTP, token) in the job log, events and error from now on. */
+  mask(value: string): void;
+  /** Record a running process tree in a PID file (orphan sweep). Returns the function that removes it. */
+  trackProcess(pid: number): Promise<(opts?: { killLeftovers?: boolean }) => Promise<void>>;
 }
 
 export interface JobDefinition<P = unknown, R = unknown> {
@@ -76,6 +82,7 @@ interface Job {
   log: string[];
   abort: AbortController;
   pending: { promptId: string; resolve: (v: string) => void; reject: (e: Error) => void } | null;
+  masker: Masker;
 }
 
 export interface JobRunnerOptions {
@@ -86,6 +93,12 @@ export interface JobRunnerOptions {
   /** Finished jobs kept for the jobs list. */
   keepFinished?: number;
   now?: () => Date;
+  /** Values masked in every job (e.g. the Jira token), read when a job starts. */
+  secretValues?: () => Iterable<string>;
+  /** Receives every masked log line and status change (job log files). */
+  logSink?: (job: JobInfo, line: string) => void;
+  /** PID files for the orphan sweep. */
+  pids?: PidRegistry;
 }
 
 export class JobRunner {
@@ -124,6 +137,7 @@ export class JobRunner {
       log: [],
       abort: new AbortController(),
       pending: null,
+      masker: new Masker(),
     };
     this.jobs.set(id, job);
     this.settled.set(id, new Promise((r) => this.settle.set(id, r)));
@@ -157,6 +171,7 @@ export class JobRunner {
     const j = this.jobs.get(id);
     if (!j?.pending || j.pending.promptId !== promptId) return false;
     const { resolve } = j.pending;
+    if (j.info.prompt?.secret) j.masker.add(value);
     j.pending = null;
     j.info.prompt = null;
     this.setStatus(j, 'running');
@@ -200,6 +215,11 @@ export class JobRunner {
   }
 
   private start(j: Job): void {
+    try {
+      for (const v of this.o.secretValues?.() ?? []) j.masker.add(v);
+    } catch {
+      // a failing secret source must not block the job; its values are simply not known
+    }
     for (const l of j.info.locks) this.held.add(l);
     j.info.startedAt = this.stamp();
     this.setStatus(j, 'running');
@@ -215,6 +235,8 @@ export class JobRunner {
         this.emit({ kind: 'progress', jobId: j.info.id, progress: j.info.progress });
       },
       askUser: (message, opts) => this.ask(j, message, opts?.secret ?? false),
+      mask: (value) => j.masker.add(value),
+      trackProcess: async (pid) => (this.o.pids ? this.o.pids.track(j.info.id, pid) : async () => undefined),
     };
     let run: Promise<unknown>;
     try {
@@ -235,7 +257,7 @@ export class JobRunner {
       j.pending = null;
     }
     if (j.abort.signal.aborted) this.finish(j, 'cancelled', null, undefined);
-    else if (error !== null) this.finish(j, 'failed', error, undefined);
+    else if (error !== null) this.finish(j, 'failed', j.masker.mask(error), undefined);
     else this.finish(j, 'succeeded', null, result);
     this.pump();
   }
@@ -257,7 +279,9 @@ export class JobRunner {
 
   private appendLog(j: Job, line: string): void {
     if (FINISHED.has(j.info.status)) return;
+    line = j.masker.mask(line);
     j.log.push(line);
+    this.sink(j, line);
     const max = this.o.maxLogLines ?? 5000;
     if (j.log.length > max) j.log.splice(0, j.log.length - max);
     this.emit({ kind: 'log', jobId: j.info.id, line });
@@ -285,7 +309,16 @@ export class JobRunner {
 
   private setStatus(j: Job, status: JobStatus): void {
     j.info.status = status;
+    this.sink(j, `[status] ${status}${j.info.error ? `: ${j.info.error}` : ''}`);
     this.emit({ kind: 'status', job: { ...j.info } });
+  }
+
+  private sink(j: Job, line: string): void {
+    try {
+      this.o.logSink?.({ ...j.info }, line);
+    } catch {
+      // logging never fails a job
+    }
   }
 
   private emit(e: JobEvent): void {
