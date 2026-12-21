@@ -1,0 +1,30 @@
+# Dependencies and build output
+node_modules/
+dist/
+out/
+release/
+*.tsbuildinfo
+coverage/
+
+# Secrets and local config (never commit)
+.env
+.env.*
+*.pem
+*.key
+*.p12
+.claude/settings.local.json
+
+# Product documents (PRD/FRS, PDFs) and their PDF build script stay out of git (user decision, 21 Dec 2026)
+docs/
+scripts/build_doc_pdfs.py
+scripts/doc_pdf.css
+
+# Spike code is throwaway and lives outside the product (tasks.md spike rules)
+spikes/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

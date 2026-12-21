@@ -1,0 +1,69 @@
+// Pure security helpers (design §3.6). No Electron imports here, so they are unit-tested directly.
+import path from 'node:path';
+
+export const APP_SCHEME = 'app';
+export const APP_HOST = 'qawb';
+export const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
+
+/** Strict CSP for the packaged renderer (served from app://). */
+export const RENDERER_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+/**
+ * True when a URL belongs to the app's own renderer: app://qawb/..., or, only in development,
+ * the exact dev-server origin. Used for IPC sender checks and navigation guards.
+ */
+export function isTrustedRendererUrl(url: string | undefined | null, devOrigin?: string): boolean {
+  if (!url) return false;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.protocol === `${APP_SCHEME}:` && u.host === APP_HOST) return true;
+  return devOrigin !== undefined && u.origin === devOrigin;
+}
+
+/**
+ * Resolves a request path inside root. Returns null for anything that escapes root
+ * (.., encoded .., absolute paths, drive letters, NUL) or that names root itself.
+ */
+export function resolveInside(root: string, requestPath: string): string | null {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(requestPath);
+  } catch {
+    return null;
+  }
+  if (decoded.includes('\0')) return null;
+  const rootAbs = path.resolve(root);
+  const target = path.resolve(rootAbs, decoded.replace(/^[/\\]+/, ''));
+  const rel = path.relative(rootAbs, target);
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  return target;
+}
+
+/** Project slug rule (design §3.6). */
+export const SLUG_RE = /^[a-z0-9-]{1,40}$/;
+export const isValidSlug = (s: unknown): s is string => typeof s === 'string' && SLUG_RE.test(s);
+
+/** Only notifications may be granted to the renderer. */
+export const isPermissionAllowed = (permission: string): boolean => permission === 'notifications';
+
+/**
+ * Chromium debugger switches. Fuses block Node's --inspect, but nothing blocks Chromium's remote
+ * debugging, which gives full control of the renderer. Packaged builds refuse to start with them (P-04).
+ */
+export const DEBUGGER_SWITCHES = ['remote-debugging-port', 'remote-debugging-pipe', 'remote-debugging-address', 'remote-allow-origins'] as const;
+export const hasDebuggerSwitch = (hasSwitch: (name: string) => boolean): boolean => DEBUGGER_SWITCHES.some((s) => hasSwitch(s));

@@ -1,0 +1,55 @@
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { hasDebuggerSwitch, isPermissionAllowed, isTrustedRendererUrl, isValidSlug, resolveInside } from './policy';
+
+describe('isTrustedRendererUrl', () => {
+  it('accepts the app origin', () => {
+    expect(isTrustedRendererUrl('app://qawb/index.html')).toBe(true);
+    expect(isTrustedRendererUrl('app://qawb/')).toBe(true);
+  });
+  it('rejects other hosts, schemes and look-alikes', () => {
+    for (const u of ['app://evil/index.html', 'app://qawb.evil/x', 'file:///index.html', 'https://qawb/', 'http://localhost:5173/', 'javascript:alert(1)', '', 'not a url']) {
+      expect(isTrustedRendererUrl(u), u).toBe(false);
+    }
+    expect(isTrustedRendererUrl(undefined)).toBe(false);
+    expect(isTrustedRendererUrl(null)).toBe(false);
+  });
+  it('accepts the dev origin only when given, and only exactly', () => {
+    expect(isTrustedRendererUrl('http://localhost:5173/', 'http://localhost:5173')).toBe(true);
+    expect(isTrustedRendererUrl('http://localhost:5174/', 'http://localhost:5173')).toBe(false);
+    expect(isTrustedRendererUrl('http://localhost.evil.com:5173/', 'http://localhost:5173')).toBe(false);
+  });
+});
+
+describe('resolveInside', () => {
+  const root = path.resolve('/srv/renderer');
+  it('resolves normal files', () => {
+    expect(resolveInside(root, '/index.html')).toBe(path.join(root, 'index.html'));
+    expect(resolveInside(root, '/assets/a%20b.js')).toBe(path.join(root, 'assets', 'a b.js'));
+  });
+  it('refuses traversal, encoded traversal, NUL and the root itself', () => {
+    for (const p of ['/../secret', '/assets/../../secret', '/%2e%2e/secret', '/..%2fsecret', '/..\\secret', '/a%00b', '/', '', '/%E0%A4%A']) {
+      expect(resolveInside(root, p), p).toBeNull();
+    }
+  });
+});
+
+describe('slug and permissions', () => {
+  it('validates slugs', () => {
+    expect(isValidSlug('demo-app-1')).toBe(true);
+    for (const s of ['', 'Demo', '../x', 'a b', 'a/b', 'x'.repeat(41), 42]) expect(isValidSlug(s), String(s)).toBe(false);
+  });
+  it('allows only notifications', () => {
+    expect(isPermissionAllowed('notifications')).toBe(true);
+    for (const p of ['media', 'geolocation', 'clipboard-read', 'openExternal']) expect(isPermissionAllowed(p)).toBe(false);
+  });
+});
+
+describe('hasDebuggerSwitch', () => {
+  it('detects Chromium remote-debugging switches only', () => {
+    expect(hasDebuggerSwitch((n) => n === 'remote-debugging-port')).toBe(true);
+    expect(hasDebuggerSwitch((n) => n === 'remote-debugging-pipe')).toBe(true);
+    expect(hasDebuggerSwitch((n) => n === 'lang')).toBe(false);
+    expect(hasDebuggerSwitch(() => false)).toBe(false);
+  });
+});

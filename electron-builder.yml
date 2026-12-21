@@ -1,0 +1,29 @@
+# Packaging (P-03/P-04, design §3.6). Unsigned builds for the pilot (R-01 covers the first-launch guide).
+appId: app.qaworkbench.desktop
+productName: QA Workbench
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+asar: true
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+mac:
+  target: [dmg]
+  category: public.app-category.developer-tools
+  # "-" = ad-hoc signature. Required on Apple Silicon: flipping fuses edits the binary and voids the
+  # stock signature, and macOS kills an arm64 binary with an invalid signature. P-04 finding.
+  identity: "-"
+win:
+  target: [nsis]
+nsis:
+  oneClick: false
+  perMachine: false
