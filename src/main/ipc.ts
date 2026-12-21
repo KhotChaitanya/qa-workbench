@@ -31,6 +31,8 @@ export interface Services {
   editor: EditorSaves;
   approvals: ApprovalService;
   runtime: RuntimeManager;
+  /** Submits the runtime.install job (C-10b); returns its job id. */
+  startRuntimeInstall: () => string;
 }
 
 export function registerIpc(devOrigin: string | undefined, services: Services): void {
@@ -45,6 +47,7 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
   handle('dataFolder.choose', devOrigin, () => services.dataFolder.choose());
   handle('dataFolder.initialize', devOrigin, (req) => services.dataFolder.initialize(req.dataRoot, req.qaIdentity));
   handle('runtime.status', devOrigin, () => services.runtime.status());
+  handle('runtime.install', devOrigin, () => ({ jobId: services.startRuntimeInstall() }));
   handle('index.status', devOrigin, async () => {
     const s = services.index.status;
     const stats = s.state === 'not-open' ? null : await services.index.request({ op: 'stats' }).catch(() => null);

@@ -9,6 +9,7 @@ import { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IndexService, type WorkerPort } from './core/index/indexService';
 import { GuardService, type GuardWorkerPort } from './core/guard/guardService';
 import { JobRunner } from './core/jobs/jobRunner';
+import { RUNTIME_INSTALL_JOB, runtimeInstallJob } from './core/runtime/installJob';
 import { RuntimeManager } from './core/runtime/runtimeManager';
 import { JobLogFiles } from './core/jobs/jobLogFile';
 import { PidRegistry } from './core/jobs/pidRegistry';
@@ -131,7 +132,6 @@ if (!app.requestSingleInstanceLock()) {
       nodeDir: app.isPackaged ? path.join(process.resourcesPath, 'node') : path.join(app.getAppPath(), 'vendor', 'node', `${process.platform}-${process.arch}`),
       root: path.join(app.getPath('userData'), 'runtime'),
     });
-    registerIpc(devOrigin, { dataFolder: new DataFolderGate(dataFolder, pickFolder, openIndex), index, secrets, projectQueue, editor, approvals, runtime });
     void dataFolder.status().then((s) => s.initialized && s.dataRoot && openIndex(s.dataRoot));
     app.on('will-quit', () => index.dispose());
 
@@ -154,6 +154,11 @@ if (!app.requestSingleInstanceLock()) {
       isReadOnly: () => dataFolder.gate.readOnly,
       pids,
       logSink: (job, line) => void jobLogs.append(job.type, job.id, line),
+    });
+    jobs.register(RUNTIME_INSTALL_JOB, runtimeInstallJob(runtime)); // C-10b
+    registerIpc(devOrigin, {
+      dataFolder: new DataFolderGate(dataFolder, pickFolder, openIndex), index, secrets, projectQueue, editor, approvals, runtime,
+      startRuntimeInstall: () => jobs.submit(RUNTIME_INSTALL_JOB, null, {}),
     });
     let quitting = false;
     app.on('before-quit', (e) => {

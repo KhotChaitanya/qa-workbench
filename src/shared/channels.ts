@@ -1,4 +1,4 @@
 // Allow-listed IPC channels. The preload refuses every other channel name.
-export const CHANNELS = ['app.info', 'dataFolder.status', 'dataFolder.choose', 'dataFolder.initialize', 'index.status', 'runtime.status'] as const;
+export const CHANNELS = ['app.info', 'dataFolder.status', 'dataFolder.choose', 'dataFolder.initialize', 'index.status', 'runtime.status', 'runtime.install'] as const;
 export type Channel = (typeof CHANNELS)[number];
 export const isChannel = (c: unknown): c is Channel => typeof c === 'string' && (CHANNELS as readonly string[]).includes(c);

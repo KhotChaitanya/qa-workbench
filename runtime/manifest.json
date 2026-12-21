@@ -1,17 +1,95 @@
 {
-  "$comment": "Pinned runtime (design §3.9, C-10a). Bump runtimeVersion whenever anything here or in pw/ changes. Node checksums: https://nodejs.org/dist/v24.24.0/SHASUMS256.txt",
+  "$comment": "Pinned runtime (design \u00a73.9, C-10a). Bump runtimeVersion whenever anything here or in pw/ changes. Node checksums: https://nodejs.org/dist/v24.24.0/SHASUMS256.txt Browser archives: hashed from cdn.playwright.dev on 21 Dec 2026 (Playwright itself does not verify downloads); paths are what `playwright install` asks a PLAYWRIGHT_DOWNLOAD_HOST mirror for.",
   "runtimeVersion": "1",
   "node": {
     "version": "24.24.0",
     "archives": {
-      "darwin-arm64": { "file": "node-v24.24.0-darwin-arm64.tar.gz", "sha256": "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14" },
-      "darwin-x64": { "file": "node-v24.24.0-darwin-x64.tar.gz", "sha256": "584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272" },
-      "win32-x64": { "file": "node-v24.24.0-win-x64.zip", "sha256": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc" },
-      "win32-arm64": { "file": "node-v24.24.0-win-arm64.zip", "sha256": "e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f" }
+      "darwin-arm64": {
+        "file": "node-v24.24.0-darwin-arm64.tar.gz",
+        "sha256": "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14"
+      },
+      "darwin-x64": {
+        "file": "node-v24.24.0-darwin-x64.tar.gz",
+        "sha256": "584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272"
+      },
+      "win32-x64": {
+        "file": "node-v24.24.0-win-x64.zip",
+        "sha256": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc"
+      },
+      "win32-arm64": {
+        "file": "node-v24.24.0-win-arm64.zip",
+        "sha256": "e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f"
+      }
     }
   },
   "playwright": {
     "version": "1.66.1",
-    "browsers": ["chromium", "chromium-headless-shell", "ffmpeg"]
+    "browsers": [
+      "chromium",
+      "chromium-headless-shell",
+      "ffmpeg"
+    ],
+    "archives": {
+      "darwin-arm64": [
+        {
+          "path": "builds/cft/161.0.8219.4/mac-arm64/chrome-mac-arm64.zip",
+          "url": "https://cdn.playwright.dev/builds/cft/161.0.8219.4/mac-arm64/chrome-mac-arm64.zip",
+          "size": 203772932,
+          "sha256": "8a19ebf4f00a0c1a45565d5bdba8d256dcdca26c1abc467515b01e0ad95a85bf"
+        },
+        {
+          "path": "builds/cft/161.0.8219.4/mac-arm64/chrome-headless-shell-mac-arm64.zip",
+          "url": "https://cdn.playwright.dev/builds/cft/161.0.8219.4/mac-arm64/chrome-headless-shell-mac-arm64.zip",
+          "size": 107967426,
+          "sha256": "e83e1a940a6cda44cdc72a07c85da0452997723018761cf560de28cb7d3535c7"
+        },
+        {
+          "path": "builds/ffmpeg/1013/ffmpeg-mac-arm64.zip",
+          "url": "https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-mac-arm64.zip",
+          "size": 1430308,
+          "sha256": "63e48ce8d4a6d9d496383e5ac557b26466e719fa29126bbbd5f5f7016ac9229c"
+        }
+      ],
+      "darwin-x64": [
+        {
+          "path": "builds/cft/161.0.8219.4/mac-x64/chrome-mac-x64.zip",
+          "url": "https://cdn.playwright.dev/builds/cft/161.0.8219.4/mac-x64/chrome-mac-x64.zip",
+          "size": 216682386,
+          "sha256": "4409170ff479014c6404d35de9bb9cee90406d3b3454dfadb5a367981fc27c5b"
+        },
+        {
+          "path": "builds/cft/161.0.8219.4/mac-x64/chrome-headless-shell-mac-x64.zip",
+          "url": "https://cdn.playwright.dev/builds/cft/161.0.8219.4/mac-x64/chrome-headless-shell-mac-x64.zip",
+          "size": 115141120,
+          "sha256": "92462e2436870bcefffb92ddcfc02d3f6132cd121761d48aa97819ba984b321a"
+        },
+        {
+          "path": "builds/ffmpeg/1013/ffmpeg-mac.zip",
+          "url": "https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-mac.zip",
+          "size": 1549708,
+          "sha256": "ffdf08ab13def2b63e81ed9782e39debc5bd498220e8e134f9a36e984db6d9db"
+        }
+      ],
+      "win32-x64": [
+        {
+          "path": "builds/cft/161.0.8219.4/win64/chrome-win64.zip",
+          "url": "https://cdn.playwright.dev/builds/cft/161.0.8219.4/win64/chrome-win64.zip",
+          "size": 332079351,
+          "sha256": "9d85b561e6bcf0e5997a7abc86ace7187acfa6aca82f7808e21434bd16044af9"
+        },
+        {
+          "path": "builds/cft/161.0.8219.4/win64/chrome-headless-shell-win64.zip",
+          "url": "https://cdn.playwright.dev/builds/cft/161.0.8219.4/win64/chrome-headless-shell-win64.zip",
+          "size": 145688335,
+          "sha256": "2a8b03eba5c794105abffad9547d80c92264b30057a6191925bfe45e582234f3"
+        },
+        {
+          "path": "builds/ffmpeg/1013/ffmpeg-win64.zip",
+          "url": "https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-win64.zip",
+          "size": 1663577,
+          "sha256": "0c4ee6c694e9bffea27128ab543ae573466c5245d7d16c054e40115d7d743874"
+        }
+      ]
+    }
   }
 }

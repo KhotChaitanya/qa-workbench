@@ -46,6 +46,7 @@ export const ipcSchemas = {
       problems: z.array(z.string()),
     }),
   },
+  'runtime.install': { request: empty, response: z.object({ jobId: z.string() }) },
   'index.status': {
     request: empty,
     response: z.object({

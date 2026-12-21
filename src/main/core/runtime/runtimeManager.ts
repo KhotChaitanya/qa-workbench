@@ -22,11 +22,23 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
+export interface BrowserArchive {
+  /** Path Playwright asks a download host for (PLAYWRIGHT_DOWNLOAD_HOST mirror). */
+  path: string;
+  /** Where the installer downloads it (Playwright's CDN). */
+  url: string;
+  size: number;
+  sha256: string;
+}
+
 export interface RuntimeManifest {
   runtimeVersion: string;
   node: { version: string; archives: Record<string, { file: string; sha256: string }> };
-  playwright: { version: string; browsers: string[] };
+  playwright: { version: string; browsers: string[]; archives: Record<string, BrowserArchive[]> };
 }
+
+/** The only host browser archives are downloaded from (design §3.9, PRD §7). */
+export const BROWSER_HOST = 'cdn.playwright.dev';
 
 export interface RuntimePaths {
   /** userData/runtime */
@@ -90,6 +102,22 @@ export function parseManifest(raw: unknown): RuntimeManifest {
   }
   if (!m.playwright || typeof m.playwright.version !== 'string' || !SEMVER_RE.test(m.playwright.version)) fail('bad playwright.version');
   if (!Array.isArray(m.playwright?.browsers) || !m.playwright!.browsers.every((b) => typeof b === 'string' && BROWSER_RE.test(b))) fail('bad playwright.browsers');
+  if (!m.playwright?.archives || typeof m.playwright.archives !== 'object') fail('missing playwright.archives');
+  for (const [k, list] of Object.entries(m.playwright!.archives)) {
+    if (!/^(darwin|win32|linux)-(arm64|x64)$/.test(k) || !Array.isArray(list) || list.length === 0) fail(`bad browser archives ${k}`);
+    for (const a of list) {
+      let host = '';
+      try {
+        const u = new URL(a.url);
+        host = u.protocol === 'https:' && !u.username && !u.password && !u.port ? u.hostname : '';
+      } catch {
+        // invalid URL
+      }
+      if (host !== BROWSER_HOST) fail(`browser archive URL must be https://${BROWSER_HOST}/...`);
+      if (typeof a.path !== 'string' || !/^builds\/[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*\.zip$/.test(a.path) || a.path.split('/').some((x) => x === '..' || x === '.')) fail('bad browser archive path');
+      if (!SHA_RE.test(String(a.sha256)) || !Number.isInteger(a.size) || a.size <= 0) fail('bad browser archive checksum or size');
+    }
+  }
   return m as RuntimeManifest;
 }
 
@@ -113,6 +141,11 @@ export class RuntimeManager {
   async manifest(): Promise<RuntimeManifest> {
     this.manifestCache ??= parseManifest(await readJson(path.join(this.o.templateDir, 'manifest.json')));
     return this.manifestCache;
+  }
+
+  /** The shipped pw package template (package.json + package-lock.json). */
+  templatePwDir(): string {
+    return path.join(this.o.templateDir, 'pw');
   }
 
   /** Paths for a runtime version (default: the one this app pins). */
@@ -169,10 +202,20 @@ export class RuntimeManager {
     if (installed === null) return (problems.push('test runtime not installed'), out('not-installed'));
     if (installed !== m.runtimeVersion) return (problems.push(`installed runtime ${installed}, this app needs ${m.runtimeVersion}`), out('outdated'));
 
-    // 3. Pinned packages.
+    // 3. Pinned packages, then 4. browsers for the installed playwright-core's revisions.
+    problems.push(...(await this.checkPackages(p.pwDir)));
+    if (problems.length > 0) return out('broken');
+    problems.push(...(await this.checkBrowsers(p.pwDir, p.browsersPath)));
+    return out(problems.length > 0 ? 'broken' : 'ready');
+  }
+
+  /** Problems with the pinned packages in a pw folder (empty = all pinned versions present). */
+  async checkPackages(pwDir: string): Promise<string[]> {
+    const m = await this.manifest();
+    const problems: string[] = [];
     const pkgVersion = async (name: string) => {
       try {
-        return ((await readJson(path.join(p.pwDir, 'node_modules', ...name.split('/'), 'package.json'))) as { version?: string }).version ?? null;
+        return ((await readJson(path.join(pwDir, 'node_modules', ...name.split('/'), 'package.json'))) as { version?: string }).version ?? null;
       } catch {
         return null;
       }
@@ -186,24 +229,31 @@ export class RuntimeManager {
       const got = await pkgVersion(name);
       if (got !== m.playwright.version) problems.push(`${name} is ${got ?? 'missing'}, pinned ${m.playwright.version}`);
     }
-    if (problems.length > 0) return out('broken');
+    return problems;
+  }
 
-    // 4. Browsers for the installed playwright-core's revisions.
+  /** Browser folders (name-revision) the pw folder's playwright-core needs; null if unreadable. */
+  async browserDirs(pwDir: string): Promise<{ name: string; dir: string }[] | null> {
+    const m = await this.manifest();
     try {
-      const b = (await readJson(path.join(p.pwDir, 'node_modules', 'playwright-core', 'browsers.json'))) as { browsers: { name: string; revision: string }[] };
+      const b = (await readJson(path.join(pwDir, 'node_modules', 'playwright-core', 'browsers.json'))) as { browsers: { name: string; revision: string }[] };
+      const out: { name: string; dir: string }[] = [];
       for (const name of m.playwright.browsers) {
         const entry = b.browsers.find((x) => x.name === name);
-        if (!entry || !/^\d+$/.test(entry.revision)) {
-          problems.push(`playwright-core does not list browser ${name}`);
-          continue;
-        }
-        const dir = path.join(p.browsersPath, `${name.replace(/-/g, '_')}-${entry.revision}`);
-        if (!existsSync(path.join(dir, 'INSTALLATION_COMPLETE'))) problems.push(`browser ${name} r${entry.revision} not installed`);
+        if (!entry || !/^\d+$/.test(entry.revision)) return null;
+        out.push({ name: `${name} r${entry.revision}`, dir: `${name.replace(/-/g, '_')}-${entry.revision}` });
       }
+      return out;
     } catch {
-      problems.push('playwright-core browsers.json unreadable');
+      return null;
     }
-    return out(problems.length > 0 ? 'broken' : 'ready');
+  }
+
+  /** Problems with the browsers a pw folder needs (each must carry Playwright's INSTALLATION_COMPLETE). */
+  async checkBrowsers(pwDir: string, browsersPath: string): Promise<string[]> {
+    const dirs = await this.browserDirs(pwDir);
+    if (!dirs) return ['playwright-core browsers.json unreadable or missing a pinned browser'];
+    return dirs.filter((d) => !existsSync(path.join(browsersPath, d.dir, 'INSTALLATION_COMPLETE'))).map((d) => `browser ${d.name} not installed`);
   }
 
   /** Paths of a ready runtime; throws RuntimeNotReadyError otherwise (the UI offers install/repair, C-10b). */
