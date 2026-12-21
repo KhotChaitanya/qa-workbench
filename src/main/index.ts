@@ -5,6 +5,7 @@ import { handleAppProtocol, registerAppScheme } from './appProtocol';
 import { DataFolderService } from './core/dataFolder/dataFolder';
 import { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IndexService, type WorkerPort } from './core/index/indexService';
+import { JobRunner } from './core/jobs/jobRunner';
 import { pickFolder, registerIpc } from './ipc';
 import { APP_ORIGIN, hasDebuggerSwitch, isPermissionAllowed, isTrustedRendererUrl } from './security/policy';
 
@@ -83,6 +84,18 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc(devOrigin, { dataFolder: new DataFolderGate(dataFolder, pickFolder, openIndex), index });
     void dataFolder.status().then((s) => s.initialized && s.dataRoot && openIndex(s.dataRoot));
     app.on('will-quit', () => index.dispose());
+
+    // Jobs (C-06a). Job types are registered by the features that own them.
+    const jobs = new JobRunner({ isReadOnly: () => dataFolder.gate.readOnly });
+    let quitting = false;
+    app.on('before-quit', (e) => {
+      const busy = jobs.list().some((j) => j.status === 'queued' || j.status === 'running' || j.status === 'waiting-for-user');
+      if (quitting || !busy) return;
+      // Stop every job before quitting; a job that ignores the stop signal cannot hold the app open.
+      e.preventDefault();
+      quitting = true;
+      void Promise.race([jobs.shutdown(), new Promise((r) => setTimeout(r, 10_000))]).finally(() => app.quit());
+    });
     createWindow();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
