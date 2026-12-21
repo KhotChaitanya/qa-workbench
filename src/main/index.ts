@@ -2,6 +2,7 @@
 import { app, BrowserWindow, session, utilityProcess } from 'electron';
 import path from 'node:path';
 import { handleAppProtocol, registerAppScheme } from './appProtocol';
+import { ApprovalService } from './core/approvals/approvalService';
 import { EditorSaves, ProjectQueue } from './core/approvals/projectQueue';
 import { DataFolderService } from './core/dataFolder/dataFolder';
 import { DataFolderGate } from './core/dataFolder/dataFolderGate';
@@ -91,22 +92,28 @@ if (!app.requestSingleInstanceLock()) {
     const dataFolder = new DataFolderService({ platform: process.platform, home: app.getPath('home'), env: process.env, userData: app.getPath('userData'), appDir });
     const index = new IndexService(spawnIndexWorker, { dbPath: path.join(app.getPath('userData'), 'index', 'index.db'), gate: dataFolder.gate });
     let currentRoot: string | null = null;
+    const currentStore = () => {
+      if (!currentRoot) throw new Error('No data folder is set up.');
+      return dataFolder.store(currentRoot);
+    };
+    // One write queue per project for approvals and editor saves (C-08a); journaled approvals (C-08b).
+    const projectQueue = new ProjectQueue();
+    const reindex = (project: string) => void index.sync(project).catch(() => undefined);
+    const editor = new EditorSaves(projectQueue, currentStore, reindex);
+    const approvals = new ApprovalService(projectQueue, currentStore, reindex);
     const openIndex = (root: string): void => {
       currentRoot = root;
-      void index.open(root).catch((e: unknown) => console.error('index sync failed:', (e as Error).message));
+      // Approvals a crash interrupted are finished first, so the index never sees half of one.
+      void approvals
+        .replayAll()
+        .then((r) => {
+          for (const [p, x] of Object.entries(r)) if (x.broken.length) console.error(`approvals in ${p} could not be finished:`, x.broken);
+        })
+        .catch((e: unknown) => console.error('approval replay failed:', (e as Error).message))
+        .finally(() => void index.open(root).catch((e: unknown) => console.error('index sync failed:', (e as Error).message)));
     };
-    // One write queue per project for approvals and editor saves (C-08a).
-    const projectQueue = new ProjectQueue();
-    const editor = new EditorSaves(
-      projectQueue,
-      () => {
-        if (!currentRoot) throw new Error('No data folder is set up.');
-        return dataFolder.store(currentRoot);
-      },
-      (project) => void index.sync(project).catch(() => undefined),
-    );
     const secrets = new SecretStore(path.join(app.getPath('userData'), 'secrets'), safeStorageCrypto);
-    registerIpc(devOrigin, { dataFolder: new DataFolderGate(dataFolder, pickFolder, openIndex), index, secrets, projectQueue, editor });
+    registerIpc(devOrigin, { dataFolder: new DataFolderGate(dataFolder, pickFolder, openIndex), index, secrets, projectQueue, editor, approvals });
     void dataFolder.status().then((s) => s.initialized && s.dataRoot && openIndex(s.dataRoot));
     app.on('will-quit', () => index.dispose());
 

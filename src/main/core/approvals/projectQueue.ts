@@ -66,7 +66,7 @@ export class ProjectQueue {
 }
 
 /** Project folders the editor may write (confirmed by the user, 21 Dec 2026); app.yaml goes through project.save. */
-const EDITABLE = [/^test-cases\/[^/]+\.yaml$/, /^tests\/.+/, /^knowledge\/.+/];
+export const EDITABLE = [/^test-cases\/[^/]+\.yaml$/, /^tests\/.+/, /^knowledge\/.+/];
 
 export type SaveResult = { ok: true; hash: string } | { ok: false; conflict: true; currentHash: string | null } | { ok: false; conflict: false; errors: string[] };
 
@@ -99,19 +99,19 @@ export class EditorSaves {
 }
 
 /** apps/<project>/<rel> for an editable path; refuses anything outside the project's editable folders. */
-export function projectRelPath(project: string, rel: string): string {
+export function projectRelPath(project: string, rel: string, allowed: RegExp[] = EDITABLE): string {
   if (!isValidSlug(project)) throw new Error('invalid project slug');
   const parts = rel.split(/[\\/]/);
   if (rel.length === 0 || rel.length > 400 || parts.some((p) => p === '' || p === '.' || p === '..' || p.includes('\0')) || /^[A-Za-z]:/.test(rel)) {
     throw new Error(`refused path "${rel}"`);
   }
   const clean = parts.join('/');
-  if (!EDITABLE.some((re) => re.test(clean))) throw new Error(`"${clean}" cannot be edited here`);
+  if (!allowed.some((re) => re.test(clean))) throw new Error(`"${clean}" cannot be edited here`);
   return `apps/${project}/${clean}`;
 }
 
 /** Data files (test cases) must parse and match their schema; the text is saved as typed. */
-function validateText(relPath: string, text: string): string[] {
+export function validateText(relPath: string, text: string): string[] {
   const c = classifyDataFile(relPath);
   if (!c) return [];
   let data: unknown;
