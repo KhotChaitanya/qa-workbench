@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { hasDebuggerSwitch, isPermissionAllowed, isTrustedRendererUrl, isValidSlug, resolveInside } from './policy';
+import { hasDebuggerSwitch, isPermissionAllowed, isTrustedRendererUrl, isValidSlug, resolveInside, resolveRelative } from './policy';
 
 describe('isTrustedRendererUrl', () => {
   it('accepts the app origin', () => {
@@ -31,6 +31,17 @@ describe('resolveInside', () => {
     for (const p of ['/../secret', '/assets/../../secret', '/%2e%2e/secret', '/..%2fsecret', '/..\\secret', '/a%00b', '/', '', '/%E0%A4%A']) {
       expect(resolveInside(root, p), p).toBeNull();
     }
+  });
+});
+
+describe('resolveRelative', () => {
+  const root = path.resolve('/srv/data');
+  it('does not decode percent escapes', () => {
+    expect(resolveRelative(root, 'a%2e%2e/b')).toBe(path.join(root, 'a%2e%2e', 'b'));
+    expect(resolveRelative(root, '100%.txt')).toBe(path.join(root, '100%.txt'));
+  });
+  it('refuses traversal and NUL', () => {
+    for (const p of ['../x', 'a/../../x', 'a\u0000b', '', '/']) expect(resolveRelative(root, p), p).toBeNull();
   });
 });
 

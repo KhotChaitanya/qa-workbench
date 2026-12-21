@@ -36,22 +36,27 @@ export function isTrustedRendererUrl(url: string | undefined | null, devOrigin?:
 }
 
 /**
- * Resolves a request path inside root. Returns null for anything that escapes root
- * (.., encoded .., absolute paths, drive letters, NUL) or that names root itself.
+ * Resolves a plain relative path inside root (no URL decoding). Returns null for anything that escapes
+ * root (.., absolute after stripping leading separators, drive letters, NUL) or that names root itself.
  */
-export function resolveInside(root: string, requestPath: string): string | null {
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(requestPath);
-  } catch {
-    return null;
-  }
-  if (decoded.includes('\0')) return null;
+export function resolveRelative(root: string, relPath: string): string | null {
+  if (relPath.includes('\0')) return null;
   const rootAbs = path.resolve(root);
-  const target = path.resolve(rootAbs, decoded.replace(/^[/\\]+/, ''));
+  const target = path.resolve(rootAbs, relPath.replace(/^[/\\]+/, ''));
   const rel = path.relative(rootAbs, target);
   if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return null;
   return target;
+}
+
+/** Same as resolveRelative for a URL path: percent-decoded first (app:// protocol). */
+export function resolveInside(root: string, urlPath: string): string | null {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(urlPath);
+  } catch {
+    return null;
+  }
+  return resolveRelative(root, decoded);
 }
 
 /** Project slug rule (design §3.6). */
