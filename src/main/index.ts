@@ -2,6 +2,7 @@
 import { app, BrowserWindow, session, utilityProcess } from 'electron';
 import path from 'node:path';
 import { handleAppProtocol, registerAppScheme } from './appProtocol';
+import { EditorSaves, ProjectQueue } from './core/approvals/projectQueue';
 import { DataFolderService } from './core/dataFolder/dataFolder';
 import { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IndexService, type WorkerPort } from './core/index/indexService';
@@ -89,9 +90,23 @@ if (!app.requestSingleInstanceLock()) {
     const appDir = app.isPackaged ? path.dirname(app.getAppPath()) : app.getAppPath();
     const dataFolder = new DataFolderService({ platform: process.platform, home: app.getPath('home'), env: process.env, userData: app.getPath('userData'), appDir });
     const index = new IndexService(spawnIndexWorker, { dbPath: path.join(app.getPath('userData'), 'index', 'index.db'), gate: dataFolder.gate });
-    const openIndex = (root: string): void => void index.open(root).catch((e: unknown) => console.error('index sync failed:', (e as Error).message));
+    let currentRoot: string | null = null;
+    const openIndex = (root: string): void => {
+      currentRoot = root;
+      void index.open(root).catch((e: unknown) => console.error('index sync failed:', (e as Error).message));
+    };
+    // One write queue per project for approvals and editor saves (C-08a).
+    const projectQueue = new ProjectQueue();
+    const editor = new EditorSaves(
+      projectQueue,
+      () => {
+        if (!currentRoot) throw new Error('No data folder is set up.');
+        return dataFolder.store(currentRoot);
+      },
+      (project) => void index.sync(project).catch(() => undefined),
+    );
     const secrets = new SecretStore(path.join(app.getPath('userData'), 'secrets'), safeStorageCrypto);
-    registerIpc(devOrigin, { dataFolder: new DataFolderGate(dataFolder, pickFolder, openIndex), index, secrets });
+    registerIpc(devOrigin, { dataFolder: new DataFolderGate(dataFolder, pickFolder, openIndex), index, secrets, projectQueue, editor });
     void dataFolder.status().then((s) => s.initialized && s.dataRoot && openIndex(s.dataRoot));
     app.on('will-quit', () => index.dispose());
 
