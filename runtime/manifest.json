@@ -1,0 +1,17 @@
+{
+  "$comment": "Pinned runtime (design §3.9, C-10a). Bump runtimeVersion whenever anything here or in pw/ changes. Node checksums: https://nodejs.org/dist/v24.24.0/SHASUMS256.txt",
+  "runtimeVersion": "1",
+  "node": {
+    "version": "24.24.0",
+    "archives": {
+      "darwin-arm64": { "file": "node-v24.24.0-darwin-arm64.tar.gz", "sha256": "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14" },
+      "darwin-x64": { "file": "node-v24.24.0-darwin-x64.tar.gz", "sha256": "584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272" },
+      "win32-x64": { "file": "node-v24.24.0-win-x64.zip", "sha256": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc" },
+      "win32-arm64": { "file": "node-v24.24.0-win-arm64.zip", "sha256": "e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f" }
+    }
+  },
+  "playwright": {
+    "version": "1.66.1",
+    "browsers": ["chromium", "chromium-headless-shell", "ffmpeg"]
+  }
+}

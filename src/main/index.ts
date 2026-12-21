@@ -9,6 +9,7 @@ import { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IndexService, type WorkerPort } from './core/index/indexService';
 import { GuardService, type GuardWorkerPort } from './core/guard/guardService';
 import { JobRunner } from './core/jobs/jobRunner';
+import { RuntimeManager } from './core/runtime/runtimeManager';
 import { JobLogFiles } from './core/jobs/jobLogFile';
 import { PidRegistry } from './core/jobs/pidRegistry';
 import { killAllTrees } from './core/jobs/processTree';
@@ -124,7 +125,13 @@ if (!app.requestSingleInstanceLock()) {
         .finally(() => void index.open(root).catch((e: unknown) => console.error('index sync failed:', (e as Error).message)));
     };
     const secrets = new SecretStore(path.join(app.getPath('userData'), 'secrets'), safeStorageCrypto);
-    registerIpc(devOrigin, { dataFolder: new DataFolderGate(dataFolder, pickFolder, openIndex), index, secrets, projectQueue, editor, approvals });
+    // Test runtime (C-10a): pinned Node bundled with the app, pinned packages and browsers under userData.
+    const runtime = new RuntimeManager({
+      templateDir: app.isPackaged ? path.join(process.resourcesPath, 'runtime') : path.join(app.getAppPath(), 'runtime'),
+      nodeDir: app.isPackaged ? path.join(process.resourcesPath, 'node') : path.join(app.getAppPath(), 'vendor', 'node', `${process.platform}-${process.arch}`),
+      root: path.join(app.getPath('userData'), 'runtime'),
+    });
+    registerIpc(devOrigin, { dataFolder: new DataFolderGate(dataFolder, pickFolder, openIndex), index, secrets, projectQueue, editor, approvals, runtime });
     void dataFolder.status().then((s) => s.initialized && s.dataRoot && openIndex(s.dataRoot));
     app.on('will-quit', () => index.dispose());
 

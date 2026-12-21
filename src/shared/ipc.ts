@@ -36,6 +36,16 @@ export const ipcSchemas = {
     request: empty,
     response: z.union([z.object({ canceled: z.literal(true) }), z.object({ canceled: z.literal(false), path: z.string(), check: candidateCheck })]),
   },
+  'runtime.status': {
+    request: empty,
+    response: z.object({
+      state: z.enum(['ready', 'not-installed', 'outdated', 'broken']),
+      runtimeVersion: z.string(),
+      installedVersion: z.string().nullable(),
+      nodeVersion: z.string().nullable(),
+      problems: z.array(z.string()),
+    }),
+  },
   'index.status': {
     request: empty,
     response: z.object({

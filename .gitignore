@@ -1,5 +1,7 @@
 # Dependencies and build output
 node_modules/
+# Pinned Node fetched for packaging (scripts/fetch-node.mjs)
+vendor/
 dist/
 out/
 release/

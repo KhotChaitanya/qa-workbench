@@ -7,6 +7,12 @@ directories:
 files:
   - out/**
   - package.json
+# Pinned runtime (design §3.9): the manifest and the pw package template go to resources/runtime;
+# the pinned Node (scripts/fetch-node.mjs) to resources/node.
+extraResources:
+  - from: runtime
+    to: runtime
+    filter: ["manifest.json", "pw/package.json", "pw/package-lock.json"]
 asar: true
 electronFuses:
   runAsNode: false
@@ -22,8 +28,14 @@ mac:
   # "-" = ad-hoc signature. Required on Apple Silicon: flipping fuses edits the binary and voids the
   # stock signature, and macOS kills an arm64 binary with an invalid signature. P-04 finding.
   identity: "-"
+  extraResources:
+    - from: vendor/node/darwin-${arch}
+      to: node
 win:
   target: [nsis]
+  extraResources:
+    - from: vendor/node/win32-${arch}
+      to: node
 nsis:
   oneClick: false
   perMachine: false

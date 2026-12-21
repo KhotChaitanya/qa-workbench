@@ -7,6 +7,7 @@ import type { ApprovalService } from './core/approvals/approvalService';
 import type { EditorSaves, ProjectQueue } from './core/approvals/projectQueue';
 import type { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import type { IndexService } from './core/index/indexService';
+import type { RuntimeManager } from './core/runtime/runtimeManager';
 import type { SecretStore } from './core/secrets/secretStore';
 import { isTrustedRendererUrl } from './security/policy';
 
@@ -29,6 +30,7 @@ export interface Services {
   projectQueue: ProjectQueue;
   editor: EditorSaves;
   approvals: ApprovalService;
+  runtime: RuntimeManager;
 }
 
 export function registerIpc(devOrigin: string | undefined, services: Services): void {
@@ -42,6 +44,7 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
   handle('dataFolder.status', devOrigin, () => services.dataFolder.status());
   handle('dataFolder.choose', devOrigin, () => services.dataFolder.choose());
   handle('dataFolder.initialize', devOrigin, (req) => services.dataFolder.initialize(req.dataRoot, req.qaIdentity));
+  handle('runtime.status', devOrigin, () => services.runtime.status());
   handle('index.status', devOrigin, async () => {
     const s = services.index.status;
     const stats = s.state === 'not-open' ? null : await services.index.request({ op: 'stats' }).catch(() => null);

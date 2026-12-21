@@ -15,9 +15,10 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "lint": "eslint --max-warnings 0 .",
-    "dist:mac": "npm run build && electron-builder --mac",
-    "dist:win": "npm run build && electron-builder --win",
-    "postinstall": "electron-builder install-app-deps"
+    "dist:mac": "npm run build && node scripts/fetch-node.mjs && electron-builder --mac",
+    "dist:win": "npm run build && node scripts/fetch-node.mjs && electron-builder --win",
+    "postinstall": "electron-builder install-app-deps",
+    "fetch:node": "node scripts/fetch-node.mjs"
   },
   "dependencies": {
     "ajv": "8.20.0",

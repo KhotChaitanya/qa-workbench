@@ -1,0 +1,15 @@
+{
+  "name": "qawb-runtime-pw",
+  "private": true,
+  "description": "Pinned test runtime installed into userData/runtime/<version>/pw (design §3.9). Exact versions only; the lockfile pins every package by integrity hash.",
+  "dependencies": {
+    "@playwright/mcp": "0.0.87",
+    "@playwright/test": "1.66.1",
+    "typescript": "6.0.3",
+    "webdriverio": "10.2.0"
+  },
+  "overrides": {
+    "playwright": "1.66.1",
+    "playwright-core": "1.66.1"
+  }
+}
