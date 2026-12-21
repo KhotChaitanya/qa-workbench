@@ -1,9 +1,10 @@
 // Main process entry (design §3.6 Electron baseline).
-import { app, BrowserWindow, session } from 'electron';
+import { app, BrowserWindow, session, utilityProcess } from 'electron';
 import path from 'node:path';
 import { handleAppProtocol, registerAppScheme } from './appProtocol';
 import { DataFolderService } from './core/dataFolder/dataFolder';
 import { DataFolderGate } from './core/dataFolder/dataFolderGate';
+import { IndexService, type WorkerPort } from './core/index/indexService';
 import { pickFolder, registerIpc } from './ipc';
 import { APP_ORIGIN, hasDebuggerSwitch, isPermissionAllowed, isTrustedRendererUrl } from './security/policy';
 
@@ -40,6 +41,16 @@ function createWindow(): void {
   void mainWindow.loadURL(devUrl ?? `${APP_ORIGIN}/index.html`);
 }
 
+function spawnIndexWorker(): WorkerPort {
+  const child = utilityProcess.fork(path.join(__dirname, 'indexWorker.js'), [], { serviceName: 'QA Workbench Index' });
+  return {
+    postMessage: (m) => child.postMessage(m),
+    onMessage: (cb) => child.on('message', cb),
+    onExit: (cb) => child.on('exit', cb),
+    kill: () => void child.kill(),
+  };
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -67,7 +78,11 @@ if (!app.requestSingleInstanceLock()) {
     // The data folder must stay outside the app: the install folder when packaged, the repository in development.
     const appDir = app.isPackaged ? path.dirname(app.getAppPath()) : app.getAppPath();
     const dataFolder = new DataFolderService({ platform: process.platform, home: app.getPath('home'), env: process.env, userData: app.getPath('userData'), appDir });
-    registerIpc(devOrigin, { dataFolder: new DataFolderGate(dataFolder, pickFolder) });
+    const index = new IndexService(spawnIndexWorker, { dbPath: path.join(app.getPath('userData'), 'index', 'index.db'), gate: dataFolder.gate });
+    const openIndex = (root: string): void => void index.open(root).catch((e: unknown) => console.error('index sync failed:', (e as Error).message));
+    registerIpc(devOrigin, { dataFolder: new DataFolderGate(dataFolder, pickFolder, openIndex), index });
+    void dataFolder.status().then((s) => s.initialized && s.dataRoot && openIndex(s.dataRoot));
+    app.on('will-quit', () => index.dispose());
     createWindow();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();

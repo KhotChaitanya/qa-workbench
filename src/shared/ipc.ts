@@ -36,6 +36,15 @@ export const ipcSchemas = {
     request: empty,
     response: z.union([z.object({ canceled: z.literal(true) }), z.object({ canceled: z.literal(false), path: z.string(), check: candidateCheck })]),
   },
+  'index.status': {
+    request: empty,
+    response: z.object({
+      state: z.enum(['not-open', 'syncing', 'ready', 'error']),
+      error: z.string().nullable(),
+      stats: z.object({ projects: z.number(), testCases: z.number(), runs: z.number(), problems: z.number(), lastSyncAt: z.string().nullable() }).nullable(),
+      lastSync: z.object({ scanned: z.number(), added: z.number(), updated: z.number(), removed: z.number(), rebuilt: z.boolean(), ms: z.number() }).nullable(),
+    }),
+  },
   /** dataRoot must be the default folder or one returned by dataFolder.choose in this session. */
   'dataFolder.initialize': {
     request: z.object({ dataRoot: z.string().min(1).max(4096), qaIdentity: qaIdentity.optional() }).strict(),

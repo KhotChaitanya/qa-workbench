@@ -4,6 +4,7 @@ import Database from 'better-sqlite3';
 import type { Channel } from '../shared/channels';
 import { ipcSchemas, type IpcRequest, type IpcResponse } from '../shared/ipc';
 import type { DataFolderGate } from './core/dataFolder/dataFolderGate';
+import type { IndexService } from './core/index/indexService';
 import { isTrustedRendererUrl } from './security/policy';
 
 type Handler<C extends Channel> = (req: IpcRequest<C>, event: IpcMainInvokeEvent) => Promise<IpcResponse<C>> | IpcResponse<C>;
@@ -18,6 +19,7 @@ export function handle<C extends Channel>(channel: C, devOrigin: string | undefi
 
 export interface Services {
   dataFolder: DataFolderGate;
+  index: IndexService;
 }
 
 export function registerIpc(devOrigin: string | undefined, services: Services): void {
@@ -31,6 +33,12 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
   handle('dataFolder.status', devOrigin, () => services.dataFolder.status());
   handle('dataFolder.choose', devOrigin, () => services.dataFolder.choose());
   handle('dataFolder.initialize', devOrigin, (req) => services.dataFolder.initialize(req.dataRoot, req.qaIdentity));
+  handle('index.status', devOrigin, async () => {
+    const s = services.index.status;
+    const stats = s.state === 'not-open' ? null : await services.index.request({ op: 'stats' }).catch(() => null);
+    const l = s.lastSync;
+    return { state: s.state, error: s.error, stats, lastSync: l && { scanned: l.scanned, added: l.added, updated: l.updated, removed: l.removed, rebuilt: l.rebuilt, ms: l.ms } };
+  });
 }
 
 /** System folder picker, attached to the window that asked. */

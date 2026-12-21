@@ -12,6 +12,8 @@ export class DataFolderGate {
     private readonly service: DataFolderService,
     /** Shows the system folder picker; resolves to the picked path or null. */
     private readonly pickFolder: (defaultPath: string) => Promise<string | null>,
+    /** Called after a data folder is set up or adopted (C-05 opens the index on it). */
+    private readonly onInitialized: (dataRoot: string) => void = () => undefined,
   ) {}
 
   status(): Promise<DataFolderStatus> {
@@ -30,7 +32,9 @@ export class DataFolderGate {
       return { ok: false, reason: 'Choose the folder with the Choose… button first.' };
     }
     try {
-      return { ok: true, status: await this.service.initialize(dataRoot, qaIdentity) };
+      const status = await this.service.initialize(dataRoot, qaIdentity);
+      if (status.dataRoot) this.onInitialized(status.dataRoot);
+      return { ok: true, status };
     } catch (e) {
       return { ok: false, reason: e instanceof Error ? e.message : String(e) };
     }
