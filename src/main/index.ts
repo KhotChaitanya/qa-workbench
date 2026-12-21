@@ -6,6 +6,7 @@ import { DataFolderService } from './core/dataFolder/dataFolder';
 import { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IndexService, type WorkerPort } from './core/index/indexService';
 import { JobRunner } from './core/jobs/jobRunner';
+import { killAllTrees } from './core/jobs/processTree';
 import { pickFolder, registerIpc } from './ipc';
 import { APP_ORIGIN, hasDebuggerSwitch, isPermissionAllowed, isTrustedRendererUrl } from './security/policy';
 
@@ -94,7 +95,10 @@ if (!app.requestSingleInstanceLock()) {
       // Stop every job before quitting; a job that ignores the stop signal cannot hold the app open.
       e.preventDefault();
       quitting = true;
-      void Promise.race([jobs.shutdown(), new Promise((r) => setTimeout(r, 10_000))]).finally(() => app.quit());
+      // Then SIGKILL whatever is left, so no job process (or detached browser) outlives the app.
+      void Promise.race([jobs.shutdown(), new Promise((r) => setTimeout(r, 10_000))])
+        .then(() => killAllTrees())
+        .finally(() => app.quit());
     });
     createWindow();
     app.on('activate', () => {
