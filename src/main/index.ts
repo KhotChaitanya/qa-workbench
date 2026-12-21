@@ -7,6 +7,7 @@ import { EditorSaves, ProjectQueue } from './core/approvals/projectQueue';
 import { DataFolderService } from './core/dataFolder/dataFolder';
 import { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IndexService, type WorkerPort } from './core/index/indexService';
+import { GuardService, type GuardWorkerPort } from './core/guard/guardService';
 import { JobRunner } from './core/jobs/jobRunner';
 import { JobLogFiles } from './core/jobs/jobLogFile';
 import { PidRegistry } from './core/jobs/pidRegistry';
@@ -52,6 +53,16 @@ function createWindow(): void {
 
 function spawnIndexWorker(): WorkerPort {
   const child = utilityProcess.fork(path.join(__dirname, 'indexWorker.js'), [], { serviceName: 'QA Workbench Index' });
+  return {
+    postMessage: (m) => child.postMessage(m),
+    onMessage: (cb) => child.on('message', cb),
+    onExit: (cb) => child.on('exit', cb),
+    kill: () => void child.kill(),
+  };
+}
+
+function spawnGuardWorker(): GuardWorkerPort {
+  const child = utilityProcess.fork(path.join(__dirname, 'guardWorker.js'), [], { serviceName: 'QA Workbench Production Guard' });
   return {
     postMessage: (m) => child.postMessage(m),
     onMessage: (cb) => child.on('message', cb),
@@ -116,6 +127,13 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc(devOrigin, { dataFolder: new DataFolderGate(dataFolder, pickFolder, openIndex), index, secrets, projectQueue, editor, approvals });
     void dataFolder.status().then((s) => s.initialized && s.dataRoot && openIndex(s.dataRoot));
     app.on('will-quit', () => index.dispose());
+
+    // Production guard (C-09). The worker starts with the first scope. If it dies, the scope's owner is
+    // told and must stop (C-10 stops the run); browsers already fail closed without it (S-06 f).
+    const guard = new GuardService(spawnGuardWorker, {
+      onUnavailable: (scope, reason) => console.error(`production guard lost for ${scope}: ${reason}`),
+    });
+    app.on('will-quit', () => guard.dispose());
 
     // Jobs (C-06). Job types are registered by the features that own them.
     // Orphans of a crashed earlier session are killed first (FRS §3.3).
