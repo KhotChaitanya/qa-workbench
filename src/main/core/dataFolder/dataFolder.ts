@@ -2,7 +2,8 @@
 // The location lives in app-private userData/config.json; everything else lives in the data folder.
 import * as fs from 'node:fs/promises';
 import { DataFileError, FileStore } from '../fileStore';
-import type { DataOf } from '../schemas';
+import { SCHEMA_VERSION, type DataOf } from '../schemas';
+import { NewerSchemaError, SchemaVersionGate, type NewerFile } from '../schemaVersionGate';
 import { findStrayClaudeMd } from './claudeMd';
 import { detectSyncedFolder, isUnder, pathFor, type PlatformEnv, type SyncProvider } from './syncedFolder';
 
@@ -22,6 +23,8 @@ export interface DataFolderStatus {
   /** Set when a configured data folder cannot be used (missing, unreadable, invalid workbench.yaml). */
   error: string | null;
   warnings: DataFolderWarning[];
+  /** Set when the data folder holds files from a newer app (C-04): nothing may be saved. */
+  readOnly: { supportedVersion: number; files: NewerFile[] } | null;
 }
 
 export type CandidateCheck = { ok: true; state: 'missing' | 'empty' | 'existing' } | { ok: false; reason: string };
@@ -39,15 +42,23 @@ export class DataFolderService {
   private readonly p;
   private readonly userStore: FileStore;
   private readonly env: PlatformEnv;
+  /** One gate for every store on the data folder: a newer file anywhere makes all writes fail. */
+  readonly gate = new SchemaVersionGate();
 
   constructor(private readonly o: DataFolderOptions) {
     this.p = pathFor(o.platform);
-    this.userStore = new FileStore(o.userData);
+    // Own gate: app settings written by a newer app are never overwritten either.
+    this.userStore = new FileStore(o.userData, { gate: new SchemaVersionGate() });
     this.env = { platform: o.platform, home: o.home, env: o.env, exists };
   }
 
   get defaultDataRoot(): string {
     return this.p.join(this.o.home, 'QA-Workbench');
+  }
+
+  /** FileStore on the data folder, sharing the schema-version gate. */
+  store(root: string): FileStore {
+    return new FileStore(root, { gate: this.gate });
   }
 
   async configuredRoot(): Promise<string | null> {
@@ -97,37 +108,46 @@ export class DataFolderService {
     const check = await this.checkCandidate(dataRoot);
     if (!check.ok) throw new Error(check.reason);
     const root = this.p.resolve(dataRoot);
-    const store = new FileStore(root);
+    if (root !== (await this.configuredRoot().catch(() => null))) this.gate.reset();
+    const store = this.store(root);
     if (check.state === 'existing') {
-      await store.readData('workbench', WORKBENCH_FILE); // must be valid before adopting it
+      try {
+        await store.readData('workbench', WORKBENCH_FILE); // must be valid before adopting it
+      } catch (e) {
+        if (!(e instanceof NewerSchemaError)) throw e; // newer data is adopted read-only
+      }
     } else {
       if (!qaIdentity) throw new Error('Your name and short code are needed to set up a new data folder.');
       await fs.mkdir(root, { recursive: true });
       await store.writeData('workbench', WORKBENCH_FILE, { schemaVersion: 1, qaIdentity });
     }
-    for (const sub of DATA_SUBFOLDERS) await fs.mkdir(this.p.join(root, sub), { recursive: true });
+    if (!this.gate.readOnly) for (const sub of DATA_SUBFOLDERS) await fs.mkdir(this.p.join(root, sub), { recursive: true });
     await this.userStore.writeData('appConfig', CONFIG_FILE, { schemaVersion: 1, dataRoot: root });
     return this.status();
   }
 
   async status(): Promise<DataFolderStatus> {
-    const base: DataFolderStatus = { defaultDataRoot: this.defaultDataRoot, dataRoot: null, initialized: false, qaIdentity: null, error: null, warnings: [] };
+    const base: DataFolderStatus = { defaultDataRoot: this.defaultDataRoot, dataRoot: null, initialized: false, qaIdentity: null, error: null, warnings: [], readOnly: null };
     let root: string | null;
     try {
       root = await this.configuredRoot();
     } catch (e) {
-      return { ...base, error: `App settings are damaged: ${(e as Error).message}` };
+      return { ...base, error: e instanceof NewerSchemaError ? `App settings were saved by a newer QA Workbench. Update QA Workbench.` : `App settings are damaged: ${(e as Error).message}` };
     }
     if (!root) return base;
     base.dataRoot = root;
-    let wb: DataOf<'workbench'>;
+    let qaIdentity: DataOf<'workbench'>['qaIdentity'] | null;
     try {
-      wb = await new FileStore(root).readData('workbench', WORKBENCH_FILE);
+      qaIdentity = (await this.store(root).readData('workbench', WORKBENCH_FILE)).qaIdentity;
     } catch (e) {
-      const msg = errCode(e) === 'ENOENT' ? `The data folder is missing or not set up: ${root}` : e instanceof DataFileError ? `workbench.yaml is invalid: ${e.message}` : `The data folder cannot be read: ${(e as Error).message}`;
-      return { ...base, error: msg };
+      if (!(e instanceof NewerSchemaError)) {
+        const msg = errCode(e) === 'ENOENT' ? `The data folder is missing or not set up: ${root}` : e instanceof DataFileError ? `workbench.yaml is invalid: ${e.message}` : `The data folder cannot be read: ${(e as Error).message}`;
+        return { ...base, error: msg };
+      }
+      qaIdentity = looseIdentity(e.raw);
     }
-    return { ...base, initialized: true, qaIdentity: wb.qaIdentity, warnings: await this.warnings(root) };
+    const readOnly = this.gate.readOnly ? { supportedVersion: SCHEMA_VERSION, files: this.gate.newerFiles } : null;
+    return { ...base, initialized: true, qaIdentity, warnings: await this.warnings(root), readOnly };
   }
 
   async warnings(root: string): Promise<DataFolderWarning[]> {
@@ -152,4 +172,10 @@ export class DataFolderService {
       }
     }
   }
+}
+
+/** Identity from a newer workbench.yaml whose format this app does not know; null unless it still has the v1 shape. */
+function looseIdentity(raw: unknown): { name: string; code: string } | null {
+  const id = (raw as { qaIdentity?: unknown } | null)?.qaIdentity as { name?: unknown; code?: unknown } | undefined;
+  return typeof id?.name === 'string' && typeof id.code === 'string' ? { name: id.name, code: id.code } : null;
 }

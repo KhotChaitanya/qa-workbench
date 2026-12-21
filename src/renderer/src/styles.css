@@ -21,3 +21,5 @@ button:disabled { opacity: 0.5; cursor: default; }
 .tabs .tab { border-radius: 0; border-width: 0 0 2px 0; }
 .error { color: #b00020; margin: 0; }
 .warnings { background: #fff8e1; border: 1px solid #f0c36d; border-radius: 6px; padding: 4px 12px; margin-bottom: 16px; font-size: 13px; }
+.readonly { background: #fdecea; border: 1px solid #e8a39b; border-radius: 6px; padding: 4px 12px; margin-bottom: 16px; font-size: 13px; }
+.readonly details { margin: 0 0 8px; }

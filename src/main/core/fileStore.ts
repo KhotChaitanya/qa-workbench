@@ -4,12 +4,14 @@
 // - Writes: validate first, then temp file in the same folder -> fsync -> rename (atomic), with
 //   retries on EPERM/EBUSY/EACCES (Windows antivirus and indexer locks), temp file removed on failure.
 // - Reads: size limit, YAML (aliases capped, duplicate keys refused) or JSON, then schema validation.
+// - Newer schemaVersion (C-04): reported to the SchemaVersionGate, which makes every later write fail.
 import { randomBytes } from 'node:crypto';
 import * as nodeFs from 'node:fs/promises';
 import path from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { validateData, type DataInput, type DataKind, type DataOf, type SchemaError } from './schemas';
 import { isValidSlug, resolveRelative } from '../security/policy';
+import { NewerSchemaError, newerSchemaVersion, type SchemaVersionGate } from './schemaVersionGate';
 
 export type Fs = Pick<typeof nodeFs, 'readFile' | 'open' | 'rename' | 'unlink' | 'mkdir' | 'realpath' | 'lstat' | 'stat'>;
 
@@ -34,6 +36,8 @@ export interface FileStoreOptions {
   renameAttempts?: number;
   /** Largest data file read, in bytes. */
   maxReadBytes?: number;
+  /** Data-folder stores share one gate; without it newer files still fail to read but writes are not blocked. */
+  gate?: SchemaVersionGate;
 }
 
 const RETRYABLE = new Set(['EPERM', 'EBUSY', 'EACCES']);
@@ -48,6 +52,7 @@ export class FileStore {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly attempts: number;
   private readonly maxRead: number;
+  private readonly gate: SchemaVersionGate | undefined;
   private realRoot: string | null = null;
 
   constructor(readonly root: string, opts: FileStoreOptions = {}) {
@@ -55,6 +60,7 @@ export class FileStore {
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.attempts = opts.renameAttempts ?? 5;
     this.maxRead = opts.maxReadBytes ?? 5 * 1024 * 1024;
+    this.gate = opts.gate;
   }
 
   /** Path of a file inside a project: apps/<slug>/<rest>. The slug is validated. */
@@ -80,6 +86,11 @@ export class FileStore {
     } catch (e) {
       throw new DataFileError(relPath, [{ path: '/', message: `not valid ${relPath.endsWith('.json') ? 'JSON' : 'YAML'}: ${(e as Error).message.split('\n')[0]}` }]);
     }
+    const newer = newerSchemaVersion(data);
+    if (newer !== null) {
+      this.gate?.report(relPath, newer);
+      throw new NewerSchemaError(relPath, newer, data);
+    }
     const r = validateData(kind, data);
     if (!r.ok) throw new DataFileError(relPath, r.errors);
     return r.value;
@@ -102,6 +113,7 @@ export class FileStore {
 
   /** Atomic write: same-folder temp file, fsync, rename with retries. */
   async writeAtomic(relPath: string, content: string | Uint8Array): Promise<void> {
+    this.gate?.assertWritable(relPath);
     const abs = this.resolve(relPath);
     const dir = path.dirname(abs);
     await this.fs.mkdir(dir, { recursive: true });

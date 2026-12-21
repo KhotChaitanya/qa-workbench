@@ -97,3 +97,21 @@ export function DataFolderWarnings({ warnings }: { warnings: DataFolderStatusDto
     </div>
   );
 }
+
+// FR-18 AC4: data from a newer app version opens read-only.
+export function ReadOnlyBanner({ readOnly }: { readOnly: DataFolderStatusDto['readOnly'] }) {
+  if (!readOnly) return null;
+  const newest = Math.max(...readOnly.files.map((f) => f.found));
+  return (
+    <div className="readonly" role="alert" data-testid="readonly">
+      <p>
+        <strong>Read-only.</strong> This data folder holds data saved by a newer QA Workbench (data format {newest}; this app supports {readOnly.supportedVersion}).
+        You can look at everything, but nothing can be saved until you update QA Workbench.
+      </p>
+      <details>
+        <summary>Files from the newer version ({readOnly.files.length})</summary>
+        <ul>{readOnly.files.map((f) => <li key={f.relPath}><code>{f.relPath}</code> (format {f.found})</li>)}</ul>
+      </details>
+    </div>
+  );
+}

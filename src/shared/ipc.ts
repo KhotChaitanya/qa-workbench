@@ -21,6 +21,7 @@ const dataFolderStatus = z.object({
       z.object({ kind: z.literal('claude-md'), path: z.string() }),
     ]),
   ),
+  readOnly: z.object({ supportedVersion: z.number().int(), files: z.array(z.object({ relPath: z.string(), found: z.number().int() })) }).nullable(),
 });
 export type DataFolderStatusDto = z.infer<typeof dataFolderStatus>;
 

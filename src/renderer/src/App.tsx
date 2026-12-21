@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { invoke } from './api';
-import { DataFolderSetup, DataFolderWarnings } from './DataFolderSetup';
+import { DataFolderSetup, DataFolderWarnings, ReadOnlyBanner } from './DataFolderSetup';
 import type { DataFolderStatusDto, IpcResponse } from '../../shared/ipc';
 
 // Tabs from design §1. Each becomes a feature module in later tasks.
@@ -45,6 +45,7 @@ export function App() {
         ))}
       </nav>
       <main className="content">
+        <ReadOnlyBanner readOnly={folder.readOnly} />
         <DataFolderWarnings warnings={folder.warnings} />
         <h1>{tab}</h1>
         <p className="muted">Not built yet.</p>
