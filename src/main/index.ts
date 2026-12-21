@@ -10,6 +10,8 @@ import { JobLogFiles } from './core/jobs/jobLogFile';
 import { PidRegistry } from './core/jobs/pidRegistry';
 import { killAllTrees } from './core/jobs/processTree';
 import { RunSecrets } from './core/jobs/runSecrets';
+import { SecretStore } from './core/secrets/secretStore';
+import { safeStorageCrypto } from './secretCrypto';
 import { pickFolder, registerIpc } from './ipc';
 import { APP_ORIGIN, hasDebuggerSwitch, isPermissionAllowed, isTrustedRendererUrl } from './security/policy';
 
@@ -88,7 +90,8 @@ if (!app.requestSingleInstanceLock()) {
     const dataFolder = new DataFolderService({ platform: process.platform, home: app.getPath('home'), env: process.env, userData: app.getPath('userData'), appDir });
     const index = new IndexService(spawnIndexWorker, { dbPath: path.join(app.getPath('userData'), 'index', 'index.db'), gate: dataFolder.gate });
     const openIndex = (root: string): void => void index.open(root).catch((e: unknown) => console.error('index sync failed:', (e as Error).message));
-    registerIpc(devOrigin, { dataFolder: new DataFolderGate(dataFolder, pickFolder, openIndex), index });
+    const secrets = new SecretStore(path.join(app.getPath('userData'), 'secrets'), safeStorageCrypto);
+    registerIpc(devOrigin, { dataFolder: new DataFolderGate(dataFolder, pickFolder, openIndex), index, secrets });
     void dataFolder.status().then((s) => s.initialized && s.dataRoot && openIndex(s.dataRoot));
     app.on('will-quit', () => index.dispose());
 

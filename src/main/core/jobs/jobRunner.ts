@@ -93,7 +93,8 @@ export interface JobRunnerOptions {
   /** Finished jobs kept for the jobs list. */
   keepFinished?: number;
   now?: () => Date;
-  /** Values masked in every job (e.g. the Jira token), read when a job starts. */
+  /** Values masked in every job, read when a job starts. Secrets from SecretStore are NOT fed here:
+   *  they stay encrypted until used, and the code that decrypts one masks it with ctx.mask(). */
   secretValues?: () => Iterable<string>;
   /** Receives every masked log line and status change (job log files). */
   logSink?: (job: JobInfo, line: string) => void;

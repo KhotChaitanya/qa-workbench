@@ -5,6 +5,7 @@ import type { Channel } from '../shared/channels';
 import { ipcSchemas, type IpcRequest, type IpcResponse } from '../shared/ipc';
 import type { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import type { IndexService } from './core/index/indexService';
+import type { SecretStore } from './core/secrets/secretStore';
 import { isTrustedRendererUrl } from './security/policy';
 
 type Handler<C extends Channel> = (req: IpcRequest<C>, event: IpcMainInvokeEvent) => Promise<IpcResponse<C>> | IpcResponse<C>;
@@ -20,6 +21,8 @@ export function handle<C extends Channel>(channel: C, devOrigin: string | undefi
 export interface Services {
   dataFolder: DataFolderGate;
   index: IndexService;
+  /** No channel returns a secret value; feature tasks add write-only and status channels. */
+  secrets: SecretStore;
 }
 
 export function registerIpc(devOrigin: string | undefined, services: Services): void {
