@@ -16,9 +16,16 @@ import http from 'node:http';
 import net from 'node:net';
 import type { Duplex } from 'node:stream';
 import { newControlToken, startControlServer } from './guardControl';
+import { GuardLog, type GuardLogStatus } from './guardLog';
 import { checkUpstream, classifyAddress, decideHost, normalizeHost } from './guardRules';
 
-export type RequestKind = 'http' | 'connect' | 'websocket';
+/**
+ * What a request was, as far as the proxy can see: plain-http page loads are `navigation` (Chromium
+ * sends `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document` or `Upgrade-Insecure-Requests: 1` on
+ * them), other plain-http requests `subresource`. HTTPS is encrypted inside its tunnel, so it is only
+ * ever `connect`; the run fixture (Layer 2) is what knows about HTTPS navigations.
+ */
+export type RequestKind = 'navigation' | 'subresource' | 'websocket' | 'connect';
 export interface Decision {
   scope: string;
   port: number;
@@ -38,11 +45,23 @@ export interface ScopeOptions {
   deny: string[];
   /** Number of listeners (one per consumer). */
   listeners: number;
+  /** Absolute path of this scope's guard.log (its folder must exist). Omit for no log. */
+  logPath?: string;
 }
 
 export interface ScopeSummary {
   hostsContacted: string[];
-  blocked: { host: string; kind: RequestKind; count: number }[];
+  /** One entry per host, kind and test (testId absent: no test was current on the port). */
+  blocked: BlockedEntry[];
+  /** Present when the scope had a guard.log. */
+  log?: GuardLogStatus;
+}
+
+export interface BlockedEntry {
+  host: string;
+  kind: RequestKind;
+  testId?: string;
+  count: number;
 }
 
 export interface StartResult {
@@ -93,7 +112,8 @@ interface Scope {
   blockedByTest: Map<string, Set<string>>;
   sockets: Set<Duplex>;
   contacted: Set<string>;
-  blocked: Map<string, { host: string; kind: RequestKind; count: number }>;
+  blocked: Map<string, BlockedEntry>;
+  log: GuardLog | null;
 }
 
 export class GuardCore {
@@ -107,8 +127,14 @@ export class GuardCore {
     if (!Number.isInteger(opts.listeners) || opts.listeners < 1 || opts.listeners > MAX_LISTENERS) throw new Error('invalid listener count');
     const scope: Scope = {
       opts: { ...opts, allow: [...opts.allow], deny: [...opts.deny] },
-      servers: [], control: null, ports: new Map(), blockedByTest: new Map(), sockets: new Set(), contacted: new Set(), blocked: new Map(),
+      servers: [], control: null, ports: new Map(), blockedByTest: new Map(), sockets: new Set(), contacted: new Set(), blocked: new Map(), log: null,
     };
+    // The log is opened first: a scope never proxies anything it could not log.
+    if (opts.logPath !== undefined) scope.log = await GuardLog.open(opts.logPath);
+    if (this.scopes.has(opts.scope)) {
+      await scope.log?.close();
+      throw new Error(`scope ${opts.scope} is already running`);
+    }
     this.scopes.set(opts.scope, scope);
     try {
       const ports: number[] = [];
@@ -154,7 +180,9 @@ export class GuardCore {
     for (const sock of s.sockets) sock.destroy();
     const servers = s.control ? [...s.servers, s.control] : s.servers;
     await Promise.all(servers.map((srv) => new Promise((r) => srv.close(() => r(undefined)))));
-    return { hostsContacted: [...s.contacted].sort(), blocked: [...s.blocked.values()] };
+    const summary: ScopeSummary = { hostsContacted: [...s.contacted].sort(), blocked: [...s.blocked.values()] };
+    if (s.log) summary.log = await s.log.close();
+    return summary;
   }
 
   scopeNames(): string[] {
@@ -242,7 +270,7 @@ export class GuardCore {
       const target = parseAbsolute(req.url);
       if (!target) return refuse(res, 400, 'The guard proxy only accepts proxy requests for http:// URLs.');
       res.once('close', this.begin(scope, port()));
-      void this.allowAndResolve(scope, port(), target.host, target.port, 'http').then((r) => {
+      void this.allowAndResolve(scope, port(), target.host, target.port, httpKind(req.headers)).then((r) => {
         if (!r.ok) return refuse(res, 403, blockedMessage(shownHost(target.host)));
         const up = http.request({
           host: r.address, port: target.port, method: req.method, path: target.path,
@@ -337,6 +365,7 @@ export class GuardCore {
       const testId = ps?.testId ?? undefined;
       const d: Decision = { scope: scope.opts.scope, port, host, targetPort, kind, testId, decision, reason, ts: Date.now() };
       if (ps) ps.lastActivity = d.ts;
+      scope.log?.write(d);
       if (decision === 'allow') scope.contacted.add(host);
       else {
         if (testId !== undefined) {
@@ -344,8 +373,8 @@ export class GuardCore {
           set.add(host);
           scope.blockedByTest.set(testId, set);
         }
-        const key = `${kind}:${host}`;
-        const b = scope.blocked.get(key) ?? { host, kind, count: 0 };
+        const key = JSON.stringify([kind, host, testId ?? null]);
+        const b = scope.blocked.get(key) ?? { host, kind, ...(testId !== undefined ? { testId } : {}), count: 0 };
         b.count++;
         scope.blocked.set(key, b);
       }
@@ -399,6 +428,11 @@ export class GuardCore {
 
 async function defaultResolve(host: string): Promise<string[]> {
   return (await dnsLookup(host, { all: true })).map((a) => a.address);
+}
+
+function httpKind(h: http.IncomingHttpHeaders): RequestKind {
+  const navigate = h['sec-fetch-mode'] === 'navigate' || h['sec-fetch-dest'] === 'document' || h['sec-fetch-dest'] === 'iframe' || h['upgrade-insecure-requests'] === '1';
+  return navigate ? 'navigation' : 'subresource';
 }
 
 function parseAbsolute(url: string | undefined): { host: string; port: number; path: string; hostHeader: string } | null {

@@ -135,7 +135,7 @@ describe('HTTP through the guard', () => {
     expect(r).toMatchObject({ status: 403, body: 'Blocked by production guard: prod.qa.test' });
     expect(r.headers['x-qawb-guard']).toBe('blocked');
     expect(prodHits).toBe(before);
-    expect(decisions.at(-1)).toMatchObject({ scope: 'run-1', host: 'prod.qa.test', kind: 'http', decision: 'deny', port: ports[0] });
+    expect(decisions.at(-1)).toMatchObject({ scope: 'run-1', host: 'prod.qa.test', kind: 'subresource', decision: 'deny', port: ports[0] });
   });
 
   it('is not a web server and does not originate TLS; refuses credentials in URLs', async () => {
@@ -220,7 +220,7 @@ describe('scope lifecycle', () => {
     const tunnel = await connect(ports[0]!, `staging.qa.test:${echoPort}`);
     const closed = new Promise((r) => tunnel.socket.once('close', r));
     const summary = await guard.stop('run-1');
-    expect(summary).toEqual({ hostsContacted: ['staging.qa.test'], blocked: [{ host: 'prod.qa.test', kind: 'http', count: 2 }] });
+    expect(summary).toEqual({ hostsContacted: ['staging.qa.test'], blocked: [{ host: 'prod.qa.test', kind: 'subresource', count: 2 }] });
     await closed; // the open tunnel was cut
     const refused = await new Promise<string>((r) => net.connect(ports[0]!, '127.0.0.1').on('error', (e: NodeJS.ErrnoException) => r(e.code ?? '')).on('connect', () => r('connected')));
     expect(refused).toBe('ECONNREFUSED'); // nothing listens: a browser gets ERR_PROXY_CONNECTION_FAILED, no fallback

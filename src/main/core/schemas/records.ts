@@ -1,5 +1,5 @@
 // Approval journal, proposals and run records (FRS §3.6, §22; design §3.4, §3.3).
-import { host, isoDateTime, ITEM_TYPES, PROPOSAL_TYPES, relPath, safeId, schemaVersion, sha256, shortText, slug, testCaseId } from './common';
+import { isoDateTime, recordedHost, ITEM_TYPES, PROPOSAL_TYPES, relPath, safeId, schemaVersion, sha256, shortText, slug, testCaseId } from './common';
 
 export const approvalSchema = {
   type: 'object',
@@ -86,7 +86,7 @@ export const runSchema = {
       additionalProperties: false,
       required: ['hostsContacted', 'blocked'],
       properties: {
-        hostsContacted: { type: 'array', uniqueItems: true, items: host },
+        hostsContacted: { type: 'array', uniqueItems: true, items: recordedHost },
         blocked: {
           type: 'array',
           items: {
@@ -94,7 +94,7 @@ export const runSchema = {
             additionalProperties: false,
             required: ['host'],
             properties: {
-              host,
+              host: recordedHost,
               testCaseId,
               kind: { enum: ['navigation', 'subresource', 'websocket', 'connect'] },
               count: { type: 'integer', minimum: 1, default: 1 },

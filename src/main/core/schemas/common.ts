@@ -33,6 +33,12 @@ export const host = {
   pattern: '^(\\*\\.)?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$',
 } as const;
 
+/**
+ * A host as the guard recorded it (run records): canonical DNS name, IPv4 or IPv6 literal, or the
+ * guard's printable stand-in for an invalid host. Display data only; never used as a rule.
+ */
+export const recordedHost = { type: 'string', minLength: 1, maxLength: 253, pattern: '^[\\x21-\\x7e]+$' } as const;
+
 export const httpUrl = { type: 'string', format: 'uri', pattern: '^https?://' } as const;
 
 /** Lower-case hex SHA-256. */
