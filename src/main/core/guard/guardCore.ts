@@ -15,7 +15,8 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import http from 'node:http';
 import net from 'node:net';
 import type { Duplex } from 'node:stream';
-import { checkUpstream, decideHost, normalizeHost } from './guardRules';
+import { newControlToken, startControlServer } from './guardControl';
+import { checkUpstream, classifyAddress, decideHost, normalizeHost } from './guardRules';
 
 export type RequestKind = 'http' | 'connect' | 'websocket';
 export interface Decision {
@@ -24,6 +25,8 @@ export interface Decision {
   host: string;
   targetPort: number;
   kind: RequestKind;
+  /** The test that was current on this port (set by the fixture over the control channel). */
+  testId?: string;
   decision: 'allow' | 'deny';
   reason?: string;
   ts: number;
@@ -40,6 +43,19 @@ export interface ScopeOptions {
 export interface ScopeSummary {
   hostsContacted: string[];
   blocked: { host: string; kind: RequestKind; count: number }[];
+}
+
+export interface StartResult {
+  ports: number[];
+  /** Control channel of this scope (guardControl.ts). The token is a secret of the run. */
+  control: { port: number; token: string };
+}
+
+export interface FlushOptions {
+  /** Quiet time without a new decision on the port. */
+  quietMs?: number;
+  /** Give up after this long and report settled: false. */
+  capMs?: number;
 }
 
 export interface GuardCoreOptions {
@@ -62,9 +78,19 @@ export const blockedMessage = (host: string) => `Blocked by production guard: ${
 /** The host as the QA should see it: canonical (punycode, dotted IPv4) when valid. */
 const shownHost = (h: string) => normalizeHost(h) ?? h.replace(/[^\x21-\x7e]/g, '?').slice(0, 253);
 
+interface PortState {
+  testId: string | null;
+  /** Requests waiting for a decision, HTTP exchanges not finished, tunnels not yet connected. */
+  inflight: number;
+  lastActivity: number;
+}
+
 interface Scope {
   opts: ScopeOptions;
   servers: http.Server[];
+  control: http.Server | null;
+  ports: Map<number, PortState>;
+  blockedByTest: Map<string, Set<string>>;
   sockets: Set<Duplex>;
   contacted: Set<string>;
   blocked: Map<string, { host: string; kind: RequestKind; count: number }>;
@@ -75,11 +101,14 @@ export class GuardCore {
 
   constructor(private readonly o: GuardCoreOptions = {}) {}
 
-  async start(opts: ScopeOptions): Promise<{ ports: number[] }> {
+  async start(opts: ScopeOptions): Promise<StartResult> {
     if (!SCOPE_RE.test(opts.scope)) throw new Error('invalid scope');
     if (this.scopes.has(opts.scope)) throw new Error(`scope ${opts.scope} is already running`);
     if (!Number.isInteger(opts.listeners) || opts.listeners < 1 || opts.listeners > MAX_LISTENERS) throw new Error('invalid listener count');
-    const scope: Scope = { opts: { ...opts, allow: [...opts.allow], deny: [...opts.deny] }, servers: [], sockets: new Set(), contacted: new Set(), blocked: new Map() };
+    const scope: Scope = {
+      opts: { ...opts, allow: [...opts.allow], deny: [...opts.deny] },
+      servers: [], control: null, ports: new Map(), blockedByTest: new Map(), sockets: new Set(), contacted: new Set(), blocked: new Map(),
+    };
     this.scopes.set(opts.scope, scope);
     try {
       const ports: number[] = [];
@@ -90,9 +119,27 @@ export class GuardCore {
           server.listen(0, '127.0.0.1', () => resolve());
         });
         scope.servers.push(server);
-        ports.push((server.address() as net.AddressInfo).port);
+        const p = (server.address() as net.AddressInfo).port;
+        scope.ports.set(p, { testId: null, inflight: 0, lastActivity: 0 });
+        ports.push(p);
       }
-      return { ports };
+      const token = newControlToken();
+      const control = await startControlServer(token, {
+        setCurrentTest: (port, testId) => this.setCurrentTest(opts.scope, port, testId),
+        flush: (port) => this.flush(opts.scope, port),
+        blocksFor: (testId) => this.blocksFor(opts.scope, testId),
+      });
+      scope.control = control.server;
+      control.server.on('connection', (sock) => {
+        scope.sockets.add(sock);
+        sock.once('close', () => scope.sockets.delete(sock));
+      });
+      if (!this.scopes.has(opts.scope)) {
+        // stopped while starting
+        control.server.close();
+        throw new Error('scope stopped while starting');
+      }
+      return { ports, control: { port: control.port, token } };
     } catch (e) {
       await this.stop(opts.scope);
       throw e;
@@ -105,12 +152,77 @@ export class GuardCore {
     if (!s) return { hostsContacted: [], blocked: [] };
     this.scopes.delete(scopeName);
     for (const sock of s.sockets) sock.destroy();
-    await Promise.all(s.servers.map((srv) => new Promise((r) => srv.close(() => r(undefined)))));
+    const servers = s.control ? [...s.servers, s.control] : s.servers;
+    await Promise.all(servers.map((srv) => new Promise((r) => srv.close(() => r(undefined)))));
     return { hostsContacted: [...s.contacted].sort(), blocked: [...s.blocked.values()] };
   }
 
   scopeNames(): string[] {
     return [...this.scopes.keys()];
+  }
+
+  /** The test now running on a worker's port (null between tests). Later decisions carry it. */
+  setCurrentTest(scopeName: string, port: number, testId: string | null): void {
+    this.portState(scopeName, port).testId = testId;
+  }
+
+  /**
+   * Wait for a port to go quiet: nothing in flight and `quietMs` (300 ms) without activity, counted
+   * from the later of this call and the last decision; capped at `capMs` (3 s). The fixture calls it
+   * before a test ends so late requests (beacons) are still attributed to that test (S-06 c).
+   */
+  async flush(scopeName: string, port: number, o: FlushOptions = {}): Promise<{ settled: boolean }> {
+    const quiet = o.quietMs ?? 300;
+    const start = Date.now();
+    const deadline = start + (o.capMs ?? 3000);
+    const ps = this.portState(scopeName, port);
+    for (;;) {
+      const now = Date.now();
+      if (!this.scopes.has(scopeName)) return { settled: false };
+      const waitFor = ps.inflight > 0 ? 25 : Math.max(start, ps.lastActivity) + quiet - now;
+      if (waitFor <= 0) return { settled: true };
+      if (now >= deadline) return { settled: false };
+      await new Promise((r) => setTimeout(r, Math.min(waitFor, deadline - now, 50)));
+    }
+  }
+
+  /** Hosts blocked while the test was current on any port of the scope (sorted). */
+  blocksFor(scopeName: string, testId: string): string[] {
+    const s = this.scopes.get(scopeName);
+    if (!s) throw new RangeError(`unknown scope ${scopeName}`);
+    return [...(s.blockedByTest.get(testId) ?? [])].sort();
+  }
+
+  private portState(scopeName: string, port: number): PortState {
+    const ps = this.scopes.get(scopeName)?.ports.get(port);
+    if (!ps) throw new RangeError(`port ${port} is not a listener of scope ${scopeName}`);
+    return ps;
+  }
+
+  /** Ports this guard listens on (all listeners and control channels); upstreams may never be these. */
+  private ownPorts(): Set<number> {
+    const out = new Set<number>();
+    for (const s of this.scopes.values()) {
+      for (const p of s.ports.keys()) out.add(p);
+      const c = s.control?.address();
+      if (c && typeof c === 'object') out.add(c.port);
+    }
+    return out;
+  }
+
+  /** Count a request as in flight on its port until the returned function is called (once). */
+  private begin(scope: Scope, port: number): () => void {
+    const ps = scope.ports.get(port);
+    if (!ps) return () => undefined;
+    ps.inflight++;
+    ps.lastActivity = Date.now();
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      ps.inflight--;
+      ps.lastActivity = Date.now();
+    };
   }
 
   private listener(scope: Scope): http.Server {
@@ -129,6 +241,7 @@ export class GuardCore {
     server.on('request', (req, res) => {
       const target = parseAbsolute(req.url);
       if (!target) return refuse(res, 400, 'The guard proxy only accepts proxy requests for http:// URLs.');
+      res.once('close', this.begin(scope, port()));
       void this.allowAndResolve(scope, port(), target.host, target.port, 'http').then((r) => {
         if (!r.ok) return refuse(res, 403, blockedMessage(shownHost(target.host)));
         const up = http.request({
@@ -150,11 +263,18 @@ export class GuardCore {
       track(sock);
       const t = parseAuthority(req.url ?? '');
       if (!t) return rawRefuse(sock, 400, 'bad CONNECT target');
+      const release = this.begin(scope, port());
+      sock.once('close', release);
       void this.allowAndResolve(scope, port(), t.host, t.port, 'connect').then((r) => {
-        if (!r.ok) return rawRefuse(sock, 403, blockedMessage(shownHost(t.host)));
+        if (!r.ok) {
+          release();
+          return rawRefuse(sock, 403, blockedMessage(shownHost(t.host)));
+        }
         const up = net.connect({ host: r.address, port: t.port, timeout: this.o.connectTimeoutMs ?? 15_000 });
         track(up);
+        up.once('close', release);
         up.once('connect', () => {
+          release(); // an open tunnel is not "in flight": it may stay open for the whole test
           up.setTimeout(0);
           sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
           if (head.length) up.write(head);
@@ -174,11 +294,18 @@ export class GuardCore {
       track(sock);
       const target = parseAbsolute(req.url);
       if (!target) return rawRefuse(sock, 400, 'bad upgrade target');
+      const release = this.begin(scope, port());
+      sock.once('close', release);
       void this.allowAndResolve(scope, port(), target.host, target.port, 'websocket').then((r) => {
-        if (!r.ok) return rawRefuse(sock, 403, blockedMessage(shownHost(target.host)));
+        if (!r.ok) {
+          release();
+          return rawRefuse(sock, 403, blockedMessage(shownHost(target.host)));
+        }
         const up = net.connect({ host: r.address, port: target.port, timeout: this.o.connectTimeoutMs ?? 15_000 });
         track(up);
+        up.once('close', release);
         up.once('connect', () => {
+          release();
           up.setTimeout(0);
           // Re-send the request line and headers (Upgrade and Connection kept: they are the point here).
           const headers = { ...cleanHeaders(req.headers), host: target.hostHeader, connection: 'Upgrade', upgrade: String(req.headers.upgrade ?? '') };
@@ -206,9 +333,17 @@ export class GuardCore {
     // Decide, resolve, log and report on the canonical host only.
     const host = shownHost(rawHost);
     const record = (decision: 'allow' | 'deny', reason?: string) => {
-      const d: Decision = { scope: scope.opts.scope, port, host, targetPort, kind, decision, reason, ts: Date.now() };
+      const ps = scope.ports.get(port);
+      const testId = ps?.testId ?? undefined;
+      const d: Decision = { scope: scope.opts.scope, port, host, targetPort, kind, testId, decision, reason, ts: Date.now() };
+      if (ps) ps.lastActivity = d.ts;
       if (decision === 'allow') scope.contacted.add(host);
       else {
+        if (testId !== undefined) {
+          const set = scope.blockedByTest.get(testId) ?? new Set<string>();
+          set.add(host);
+          scope.blockedByTest.set(testId, set);
+        }
         const key = `${kind}:${host}`;
         const b = scope.blocked.get(key) ?? { host, kind, count: 0 };
         b.count++;
@@ -243,8 +378,14 @@ export class GuardCore {
     }
     // Connect to the first address that passes the check, and only to that one (no second lookup).
     let firstRefusal: string | null = null;
+    const own = this.ownPorts();
     for (const address of addresses) {
-      const refused = (this.o.checkAddress ?? checkUpstream)(address, host, rules);
+      // Never into the guard itself (its listeners or a control channel), whatever is listed.
+      const cls = classifyAddress(address);
+      const refused =
+        (cls === 'loopback' || cls === 'unspecified') && own.has(targetPort)
+          ? 'the guard\'s own port'
+          : (this.o.checkAddress ?? checkUpstream)(address, host, rules);
       if (!refused) {
         record('allow');
         return { ok: true, address };

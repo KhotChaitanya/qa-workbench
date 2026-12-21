@@ -1,9 +1,10 @@
 // GuardService (C-09a): main-process client of the guard worker.
-// - start(scope) returns one port per consumer; stop(scope) closes them and returns the summary.
+// - start(scope) returns one port per consumer and the scope's control channel (port + token, a secret
+//   of the run: hand it only to that run's fixture); stop(scope) closes them and returns the summary.
 // - Fail closed: when the worker exits, every running scope is marked unavailable and its owner is told
 //   through onUnavailable (the run or agent job must stop: its browsers can no longer reach anything).
 //   Scopes are never restarted silently on a new worker; a later start() spawns a fresh worker.
-import type { ScopeOptions, ScopeSummary } from './guardCore';
+import type { ScopeOptions, ScopeSummary, StartResult } from './guardCore';
 import type { GuardMessage, GuardOp, GuardReply, GuardRequestOf, GuardResults } from './protocol';
 
 export interface GuardWorkerPort {
@@ -30,7 +31,7 @@ export class GuardService {
 
   constructor(private readonly spawn: () => GuardWorkerPort, private readonly o: GuardServiceOptions = {}) {}
 
-  async start(opts: ScopeOptions): Promise<{ ports: number[] }> {
+  async start(opts: ScopeOptions): Promise<StartResult> {
     if (this.active.has(opts.scope)) throw new Error(`scope ${opts.scope} is already running`);
     this.lost.delete(opts.scope);
     const port = this.ensurePort();

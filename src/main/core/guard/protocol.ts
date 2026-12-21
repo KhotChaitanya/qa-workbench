@@ -1,10 +1,10 @@
 // Messages between the main process (GuardService) and the guard worker (utilityProcess).
-import type { ScopeOptions, ScopeSummary } from './guardCore';
+import type { ScopeOptions, ScopeSummary, StartResult } from './guardCore';
 
 export type GuardRequest = { op: 'start'; opts: ScopeOptions } | { op: 'stop'; scope: string } | { op: 'ping' };
 
 export interface GuardResults {
-  start: { ports: number[] };
+  start: StartResult;
   stop: ScopeSummary;
   ping: { scopes: string[] };
 }
@@ -17,7 +17,7 @@ export type GuardReply = { id: number; ok: true; result: unknown } | { id: numbe
 
 /** Answer one request with the engine. Shared by the worker entry and tests. */
 export async function handleGuardRequest(
-  core: { start(o: ScopeOptions): Promise<{ ports: number[] }>; stop(s: string): Promise<ScopeSummary>; scopeNames(): string[] },
+  core: { start(o: ScopeOptions): Promise<StartResult>; stop(s: string): Promise<ScopeSummary>; scopeNames(): string[] },
   req: GuardRequest,
 ): Promise<unknown> {
   switch (req.op) {
