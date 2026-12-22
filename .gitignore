@@ -30,3 +30,8 @@ Thumbs.db
 .vscode/
 .idea/
 *.log
+
+# AI assistant instructions and settings stay local (user decision, 22 Dec 2026)
+CLAUDE.md
+CLAUDE.local.md
+.claude/
