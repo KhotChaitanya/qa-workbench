@@ -142,3 +142,37 @@ button.ghost { background: rgba(255, 255, 255, 0.03); }
 .kind-input-needed:not(.resolved) .notif-kind { color: #fde68a; }
 .notif-title { font-size: 13px; color: var(--text); }
 .notif-body { font-size: 12px; color: var(--text-2); margin-top: 2px; overflow-wrap: anywhere; }
+
+/* Projects (F1-01a) */
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.project-select { padding-left: 12px; }
+.project-select select, .field select, .field textarea { font: inherit; font-size: 13px; color: var(--text); background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px; }
+.project-select select { max-width: 220px; padding: 6px 10px; }
+.field select { font-size: 14px; padding: 10px 12px; }
+.field textarea { font-size: 14px; padding: 10px 12px; resize: vertical; font-family: var(--mono); }
+.field select:focus, .field textarea:focus, .project-select select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+.field input:disabled { color: var(--text-3); }
+.panel { background: rgba(17, 17, 17, 0.82); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin: 16px 0; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.panel h2 { margin: 0 0 6px; font-size: 20px; letter-spacing: -0.01em; }
+.panel-title { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.empty-state p { margin: 0 0 14px; }
+.project-card { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.project-card .muted { margin: 0; font-size: 12px; }
+.row-actions { display: inline-flex; gap: 8px; flex: none; }
+.row-actions button, button.small { padding: 6px 10px; font-size: 13px; }
+.project-rows { list-style: none; margin: 0; padding: 0; }
+.project-rows li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border); font-size: 14px; }
+.project-rows li:first-child { border-top: 0; }
+.project-rows .muted { font-size: 12px; margin-left: 6px; }
+.project-form fieldset { border: 0; border-top: 1px solid var(--border); margin: 14px 0 0; padding: 14px 0 0; display: grid; gap: 14px; }
+.project-form legend { padding: 0 8px 0 0; font-size: 12px; font-family: var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-2); }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px 18px; }
+.checks { display: flex; gap: 18px; font-size: 14px; }
+.checks label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.url-row { display: flex; gap: 8px; }
+.url-row .key { flex: 0 0 120px; }
+.url-row button { flex: none; padding: 6px 12px; }
+.readonly ul, .warnings ul { margin: 0 0 8px; padding-left: 20px; }
+.form-grid { align-items: end; }
+.form-grid .label { flex-wrap: wrap; }
+.project-rows button { padding: 6px 10px; font-size: 13px; }

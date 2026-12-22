@@ -8,6 +8,7 @@ import type { EditorSaves, ProjectQueue } from './core/approvals/projectQueue';
 import type { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IntakeError, type DocumentIntake } from './core/docs/documentIntake';
 import type { DiskStatus } from './core/retention/diskSpace';
+import type { ProjectService } from './core/projects/projectService';
 import type { IndexService } from './core/index/indexService';
 import type { NotificationService } from './core/notifications/notificationService';
 import type { RuntimeManager } from './core/runtime/runtimeManager';
@@ -40,6 +41,7 @@ export interface Services {
   docs: DocumentIntake;
   /** Free space on the data folder's disk (C-13). */
   diskStatus: () => Promise<DiskStatus>;
+  projects: ProjectService;
 }
 
 export function registerIpc(devOrigin: string | undefined, services: Services): void {
@@ -65,6 +67,18 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
     }
   });
   handle('disk.status', devOrigin, () => services.diskStatus());
+  // Projects (F1-01a): app.yaml is validated in ProjectService; the renderer never names a path.
+  handle('project.list', devOrigin, () => services.projects.list());
+  handle('project.get', devOrigin, (req) => services.projects.get(req.slug));
+  handle('project.save', devOrigin, (req) => (req.mode === 'create' ? services.projects.create(req.app) : services.projects.update(req.slug, req.app, req.expectedHash)));
+  handle('project.setArchived', devOrigin, async (req) => {
+    await services.projects.setArchived(req.slug, req.archived);
+    return { ok: true as const };
+  });
+  handle('project.select', devOrigin, async (req) => {
+    await services.projects.select(req.slug);
+    return { ok: true as const };
+  });
   handle('notifications.list', devOrigin, () => ({ unread: services.notifications.unread(), items: services.notifications.list() }));
   handle('notifications.markRead', devOrigin, (req) => ({ unread: services.notifications.markRead(req.ids) }));
   handle('index.status', devOrigin, async () => {

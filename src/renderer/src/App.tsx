@@ -3,6 +3,7 @@ import { AsciiField } from './AsciiField';
 import { invoke } from './api';
 import { NotificationBell } from './NotificationBell';
 import { DiskBanner } from './DiskBanner';
+import { ProjectSelector, ProjectsPage, type ProjectList } from './Projects';
 import { DataFolderSetup, DataFolderWarnings, ReadOnlyBanner } from './DataFolderSetup';
 import type { DataFolderStatusDto, IpcResponse } from '../../shared/ipc';
 
@@ -15,6 +16,8 @@ export function App() {
   const [folder, setFolder] = useState<DataFolderStatusDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [index, setIndex] = useState<IpcResponse<'index.status'> | null>(null);
+  const [projects, setProjects] = useState<ProjectList | null>(null);
+  const [adding, setAdding] = useState(false);
 
   useEffect(() => {
     invoke('dataFolder.status', {}).then(setFolder, (e: unknown) => setError(String(e)));
@@ -48,6 +51,20 @@ export function App() {
       clearTimeout(timer);
     };
   }, [ready]);
+
+  // Projects (F1-01a): loaded once the data folder is ready; the selection lives in the main process.
+  useEffect(() => {
+    if (ready) invoke('project.list', {}).then(setProjects, (e: unknown) => setError(String(e)));
+  }, [ready]);
+  const refreshProjects = async (select?: string | null) => {
+    if (select !== undefined) await invoke('project.select', { slug: select });
+    setProjects(await invoke('project.list', {}));
+  };
+  const selectProject = (slug: string | null) => void refreshProjects(slug).catch((e: unknown) => setError(String(e)));
+  const startAdd = () => {
+    setTab('Config');
+    setAdding(true);
+  };
 
   // No status footer (user request): only problems are shown, as an alert.
   const problem = error ? `Something went wrong talking to the app: ${error}` : index?.state === 'error' ? `Index error: ${index.error ?? 'unknown'}` : null;
@@ -83,6 +100,7 @@ export function App() {
             </button>
           ))}
         </nav>
+        <ProjectSelector list={projects} onSelect={selectProject} onAdd={startAdd} />
         <NotificationBell />
       </header>
       <main className="content">
@@ -91,7 +109,11 @@ export function App() {
         <DiskBanner />
         <DataFolderWarnings warnings={folder.warnings} />
         <h1 className="page-title">{tab}</h1>
-        <p className="muted">Not built yet.</p>
+        {tab === 'Config' && projects ? (
+          <ProjectsPage list={projects} onChanged={refreshProjects} adding={adding} onAddDone={() => setAdding(false)} />
+        ) : (
+          <p className="muted">Not built yet.</p>
+        )}
       </main>
     </div>
   );

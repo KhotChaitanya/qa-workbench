@@ -13,7 +13,7 @@ import { validateData, type DataInput, type DataKind, type DataOf, type SchemaEr
 import { isValidSlug, resolveRelative } from '../security/policy';
 import { NewerSchemaError, newerSchemaVersion, type SchemaVersionGate } from './schemaVersionGate';
 
-export type Fs = Pick<typeof nodeFs, 'readFile' | 'open' | 'rename' | 'unlink' | 'mkdir' | 'realpath' | 'lstat' | 'stat'>;
+export type Fs = Pick<typeof nodeFs, 'readFile' | 'open' | 'rename' | 'unlink' | 'mkdir' | 'realpath' | 'lstat' | 'stat' | 'readdir' | 'rm'>;
 
 export class PathError extends Error {
   constructor(readonly relPath: string, reason: string) {
@@ -139,6 +139,63 @@ export class FileStore {
       await this.fs.unlink(tmp).catch(() => undefined);
       throw e;
     }
+  }
+
+  /** Creates a folder (and its parents) inside the data folder, with the same checks as a write. */
+  async ensureDir(relPath: string): Promise<void> {
+    this.gate?.assertWritable(relPath);
+    const abs = this.resolve(relPath);
+    const existing = await this.existingAncestor(abs);
+    if (isInside(path.resolve(this.root), existing)) await this.assertRealInside(existing, relPath);
+    await this.fs.mkdir(abs, { recursive: true });
+    await this.assertRealInside(abs, relPath);
+  }
+
+  /** Names of the real sub-folders of a folder (symlinks are never listed); [] when it does not exist. */
+  async listDirs(relPath: string): Promise<string[]> {
+    const abs = this.resolve(relPath);
+    try {
+      await this.refuseSymlink(abs, relPath);
+      await this.assertRealInside(abs, relPath);
+      const ents = await this.fs.readdir(abs, { withFileTypes: true });
+      return ents.filter((e) => e.isDirectory() && !e.isSymbolicLink()).map((e) => e.name).sort();
+    } catch (e) {
+      if (code(e) === 'ENOENT') return [];
+      throw e;
+    }
+  }
+
+  /** True when something (file, folder or link) exists at the path. */
+  async exists(relPath: string): Promise<boolean> {
+    try {
+      await this.fs.lstat(this.resolve(relPath));
+      return true;
+    } catch (e) {
+      if (code(e) === 'ENOENT') return false;
+      throw e;
+    }
+  }
+
+  /** Moves a folder within the data folder; refuses when the target already exists. */
+  async renameDir(fromRel: string, toRel: string): Promise<void> {
+    this.gate?.assertWritable(toRel);
+    const from = this.resolve(fromRel);
+    const to = this.resolve(toRel);
+    await this.refuseSymlink(from, fromRel);
+    await this.assertRealInside(from, fromRel);
+    await this.assertRealInside(path.dirname(to), toRel);
+    if (await this.exists(toRel)) throw new PathError(toRel, 'already exists');
+    await this.renameWithRetry(from, to);
+  }
+
+  /** Deletes a folder and everything in it. Links inside are removed, never followed. */
+  async removeDir(relPath: string): Promise<void> {
+    this.gate?.assertWritable(relPath);
+    const abs = this.resolve(relPath);
+    if (abs === path.resolve(this.root)) throw new PathError(relPath, 'is the data folder');
+    await this.refuseSymlink(abs, relPath);
+    await this.assertRealInside(abs, relPath);
+    await this.fs.rm(abs, { recursive: true, force: true });
   }
 
   private async renameWithRetry(from: string, to: string): Promise<void> {

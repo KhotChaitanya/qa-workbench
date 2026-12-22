@@ -70,6 +70,22 @@ export class DataFolderService {
     }
   }
 
+  /** Project last chosen in the top bar, or null. */
+  async selectedProject(): Promise<string | null> {
+    try {
+      return (await this.userStore.readData('appConfig', CONFIG_FILE)).selectedProject ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Remembers the chosen project (null clears it). Needs a configured data folder. */
+  async setSelectedProject(slug: string | null): Promise<void> {
+    const cfg = await this.userStore.readData('appConfig', CONFIG_FILE);
+    const next = { schemaVersion: cfg.schemaVersion, dataRoot: cfg.dataRoot, ...(slug ? { selectedProject: slug } : {}) };
+    await this.userStore.writeData('appConfig', CONFIG_FILE, next);
+  }
+
   /** Is this folder acceptable as a data folder? Does not create anything. */
   async checkCandidate(dataRoot: string): Promise<CandidateCheck> {
     const p = this.p;

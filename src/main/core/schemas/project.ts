@@ -9,6 +9,8 @@ export const appConfigSchema = {
   properties: {
     schemaVersion,
     dataRoot: { type: 'string', minLength: 1, maxLength: 1000 },
+    /** Project chosen in the top bar (FR-01 US-PM-02); per machine, reset when the data folder changes. */
+    selectedProject: slug,
   },
 } as const;
 

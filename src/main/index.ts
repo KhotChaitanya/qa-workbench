@@ -20,6 +20,7 @@ import { SecretStore } from './core/secrets/secretStore';
 import { safeStorageCrypto } from './secretCrypto';
 import { pickFile, pickFolder, registerIpc } from './ipc';
 import { DocumentIntake } from './core/docs/documentIntake';
+import { ProjectService } from './core/projects/projectService';
 import { diskStatus, formatBytes, REFUSE_RUN_BELOW_BYTES, WARN_BELOW_BYTES } from './core/retention/diskSpace';
 import { RetentionService } from './core/retention/retention';
 import { RETENTION_JOB, retentionJob } from './core/retention/retentionJob';
@@ -239,6 +240,7 @@ if (!app.requestSingleInstanceLock()) {
       notifications,
       docs: new DocumentIntake(currentStore, pickFile),
       diskStatus: () => (currentRoot ? diskStatus(currentRoot) : Promise.resolve({ free: null, level: 'ok' as const })),
+      projects: new ProjectService(currentStore, projectQueue, { get: () => dataFolder.selectedProject(), set: (s) => dataFolder.setSelectedProject(s) }, reindex),
     });
     let quitting = false;
     app.on('before-quit', (e) => {

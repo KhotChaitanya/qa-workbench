@@ -4,6 +4,9 @@ import { z } from 'zod';
 import type { Channel } from './channels';
 
 const empty = z.object({}).strict();
+const slug = z.string().regex(/^[a-z0-9-]{1,40}$/);
+/** app.yaml as a plain object; its shape is checked by the data-file schema in the main process. */
+const appObject = z.record(z.string(), z.unknown());
 const qaIdentity = z.object({ name: z.string().trim().min(1).max(200), code: z.string().regex(/^[A-Za-z0-9]{2,8}$/) }).strict();
 const candidateCheck = z.union([
   z.object({ ok: z.literal(true), state: z.enum(['missing', 'empty', 'existing']) }),
@@ -62,6 +65,30 @@ export const ipcSchemas = {
       z.object({ cancelled: z.literal(false), error: z.string() }),
     ]),
   },
+  /** Projects (F1-01a): every project incl. archived ones, unusable project folders, and the remembered selection. */
+  'project.list': {
+    request: empty,
+    response: z.object({
+      projects: z.array(z.object({ slug: z.string(), name: z.string(), platforms: z.array(z.enum(['web', 'android'])), archived: z.boolean() })),
+      problems: z.array(z.object({ slug: z.string(), error: z.string() })),
+      selected: z.string().nullable(),
+    }),
+  },
+  /** app.yaml as an object, and its hash (quoted back by project.save on edit). */
+  'project.get': { request: z.object({ slug }).strict(), response: z.object({ app: appObject, hash: z.string() }) },
+  /** Create (no expectedHash) or edit (expectedHash from project.get). The main process validates app.yaml (design §3.7). */
+  'project.save': {
+    request: z.union([
+      z.object({ mode: z.literal('create'), app: appObject }).strict(),
+      z.object({ mode: z.literal('update'), slug, app: appObject, expectedHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
+    ]),
+    response: z.union([
+      z.object({ ok: z.literal(true), slug: z.string(), hash: z.string() }),
+      z.object({ ok: z.literal(false), errors: z.array(z.object({ path: z.string(), message: z.string() })) }),
+    ]),
+  },
+  'project.setArchived': { request: z.object({ slug, archived: z.boolean() }).strict(), response: z.object({ ok: z.literal(true) }) },
+  'project.select': { request: z.object({ slug: slug.nullable() }).strict(), response: z.object({ ok: z.literal(true) }) },
   /** Free space on the data folder's disk: low < 2 GB (warning), critical < 500 MB (runs refused). */
   'disk.status': { request: empty, response: z.object({ free: z.number().nullable(), level: z.enum(['ok', 'low', 'critical']) }) },
   'notifications.list': {
