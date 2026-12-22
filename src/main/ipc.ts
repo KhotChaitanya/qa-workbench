@@ -6,17 +6,18 @@ import { ipcSchemas, type IpcRequest, type IpcResponse } from '../shared/ipc';
 import type { ApprovalService } from './core/approvals/approvalService';
 import type { EditorSaves, ProjectQueue } from './core/approvals/projectQueue';
 import type { DataFolderGate } from './core/dataFolder/dataFolderGate';
+import { IntakeError, type DocumentIntake } from './core/docs/documentIntake';
 import type { IndexService } from './core/index/indexService';
 import type { NotificationService } from './core/notifications/notificationService';
 import type { RuntimeManager } from './core/runtime/runtimeManager';
 import type { SecretStore } from './core/secrets/secretStore';
-import { isTrustedRendererUrl } from './security/policy';
+import { isTrustedSender } from './security/policy';
 
 type Handler<C extends Channel> = (req: IpcRequest<C>, event: IpcMainInvokeEvent) => Promise<IpcResponse<C>> | IpcResponse<C>;
 
 export function handle<C extends Channel>(channel: C, devOrigin: string | undefined, fn: Handler<C>): void {
   ipcMain.handle(channel, async (event, payload: unknown) => {
-    if (!isTrustedRendererUrl(event.senderFrame?.url, devOrigin)) throw new Error(`IPC ${channel}: untrusted sender`);
+    if (!isTrustedSender(event.senderFrame, devOrigin)) throw new Error(`IPC ${channel}: untrusted sender`);
     const req = ipcSchemas[channel].request.parse(payload ?? {}) as IpcRequest<C>;
     return fn(req, event);
   });
@@ -35,6 +36,7 @@ export interface Services {
   /** Submits the runtime.install job (C-10b); returns its job id. */
   startRuntimeInstall: () => string;
   notifications: NotificationService;
+  docs: DocumentIntake;
 }
 
 export function registerIpc(devOrigin: string | undefined, services: Services): void {
@@ -50,6 +52,15 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
   handle('dataFolder.initialize', devOrigin, (req) => services.dataFolder.initialize(req.dataRoot, req.qaIdentity));
   handle('runtime.status', devOrigin, () => services.runtime.status());
   handle('runtime.install', devOrigin, () => ({ jobId: services.startRuntimeInstall() }));
+  // The file comes from the system dialog in the main process; the request names no path (C-12c).
+  handle('docs.pickAndUpload', devOrigin, async (req) => {
+    try {
+      return await services.docs.pickAndCopy(req);
+    } catch (e) {
+      if (e instanceof IntakeError) return { cancelled: false as const, error: e.message };
+      throw e;
+    }
+  });
   handle('notifications.list', devOrigin, () => ({ unread: services.notifications.unread(), items: services.notifications.list() }));
   handle('notifications.markRead', devOrigin, (req) => ({ unread: services.notifications.markRead(req.ids) }));
   handle('index.status', devOrigin, async () => {
@@ -58,6 +69,14 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
     const l = s.lastSync;
     return { state: s.state, error: s.error, stats, lastSync: l && { scanned: l.scanned, added: l.added, updated: l.updated, removed: l.removed, rebuilt: l.rebuilt, ms: l.ms } };
   });
+}
+
+/** System file picker for one file of the given types, attached to the window that asked. */
+export async function pickFile(o: { title: string; extensions: readonly string[] }): Promise<string | null> {
+  const win = BrowserWindow.getFocusedWindow();
+  const opts: Electron.OpenDialogOptions = { title: o.title, buttonLabel: 'Upload', properties: ['openFile'], filters: [{ name: 'Documents', extensions: [...o.extensions] }] };
+  const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+  return r.canceled || r.filePaths.length === 0 ? null : (r.filePaths[0] ?? null);
 }
 
 /** System folder picker, attached to the window that asked. */

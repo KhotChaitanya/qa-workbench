@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { hasDebuggerSwitch, isPermissionAllowed, isTrustedRendererUrl, isValidSlug, resolveInside, resolveRelative } from './policy';
+import { hasDebuggerSwitch, isPermissionAllowed, isTrustedRendererUrl, isTrustedSender, isValidSlug, resolveInside, resolveRelative } from './policy';
 
 describe('isTrustedRendererUrl', () => {
   it('accepts the app origin', () => {
@@ -18,6 +18,23 @@ describe('isTrustedRendererUrl', () => {
     expect(isTrustedRendererUrl('http://localhost:5173/', 'http://localhost:5173')).toBe(true);
     expect(isTrustedRendererUrl('http://localhost:5174/', 'http://localhost:5173')).toBe(false);
     expect(isTrustedRendererUrl('http://localhost.evil.com:5173/', 'http://localhost:5173')).toBe(false);
+  });
+});
+
+describe('isTrustedSender', () => {
+  const top = (url: string) => ({ url, parent: null });
+  it('accepts the app top-level frame', () => {
+    expect(isTrustedSender(top('app://qawb/index.html'))).toBe(true);
+  });
+  it('refuses subframes, even on the app origin', () => {
+    expect(isTrustedSender({ url: 'app://qawb/index.html', parent: top('app://qawb/index.html') })).toBe(false);
+  });
+  it('refuses other origins, destroyed frames and the dev origin unless given', () => {
+    expect(isTrustedSender(top('https://staging.example.com/'))).toBe(false);
+    expect(isTrustedSender(null)).toBe(false);
+    expect(isTrustedSender(undefined)).toBe(false);
+    expect(isTrustedSender(top('http://localhost:5173/'))).toBe(false);
+    expect(isTrustedSender(top('http://localhost:5173/'), 'http://localhost:5173')).toBe(true);
   });
 });
 

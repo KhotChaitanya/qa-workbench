@@ -100,6 +100,18 @@ describe('path containment', () => {
     await expect(store.readText('apps/demo/secret.yaml')).rejects.toThrow(/symlink/);
     expect(await fs.readdir(outside)).toEqual(['secret.yaml']);
   });
+  it('creates a missing root on the first write', async () => {
+    const store = new FileStore(path.join(root, 'not-yet', 'there'));
+    await store.writeAtomic('a/b.txt', 'x');
+    expect(await fs.readFile(path.join(root, 'not-yet', 'there', 'a', 'b.txt'), 'utf8')).toBe('x');
+  });
+  it('creates no folders outside the data folder through a symlinked folder (deep missing path)', async () => {
+    await fs.mkdir(path.join(root, 'apps'));
+    await fs.symlink(outside, path.join(root, 'apps', 'demo'), 'dir');
+    const store = new FileStore(root);
+    await expect(store.writeAtomic('apps/demo/docs/prd/login/raw/a.md', 'x')).rejects.toThrow(/symlink/);
+    expect(await fs.readdir(outside)).toEqual([]);
+  });
   it('refuses a symlinked file', async () => {
     await fs.writeFile(path.join(outside, 'target.yaml'), 'a: 1\n');
     await fs.symlink(path.join(outside, 'target.yaml'), path.join(root, 'link.yaml'));

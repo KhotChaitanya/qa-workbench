@@ -47,6 +47,21 @@ export const ipcSchemas = {
     }),
   },
   'runtime.install': { request: empty, response: z.object({ jobId: z.string() }) },
+  /** Opens the system file dialog in the main process; the request names no path. The manifest entry is F1-02. */
+  'docs.pickAndUpload': {
+    request: z
+      .object({
+        slug: z.string().regex(/^[a-z0-9-]{1,40}$/),
+        docType: z.enum(['prd', 'frs', 'test-case-sheet', 'bug-sheet']),
+        folder: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
+      })
+      .strict(),
+    response: z.union([
+      z.object({ cancelled: z.literal(true) }),
+      z.object({ cancelled: z.literal(false), file: z.object({ relPath: z.string(), name: z.string(), size: z.number().int(), sha256: z.string() }) }),
+      z.object({ cancelled: z.literal(false), error: z.string() }),
+    ]),
+  },
   'notifications.list': {
     request: empty,
     response: z.object({

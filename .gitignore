@@ -17,7 +17,7 @@ coverage/
 .claude/settings.local.json
 
 # Product documents (PRD/FRS, PDFs) and their PDF build script stay out of git (user decision, 21 Dec 2026)
-docs/
+/docs/
 scripts/build_doc_pdfs.py
 scripts/doc_pdf.css
 

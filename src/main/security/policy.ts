@@ -35,6 +35,23 @@ export function isTrustedRendererUrl(url: string | undefined | null, devOrigin?:
   return devOrigin !== undefined && u.origin === devOrigin;
 }
 
+/** The parts of an IPC sender frame the check needs (Electron's WebFrameMain has both). */
+export interface SenderFrame {
+  url: string;
+  parent: unknown;
+}
+
+/**
+ * IPC sender check (design §3.6, C-12c): the app's own renderer, and only its top-level frame. A
+ * subframe never talks to the main process, even one on the app origin; a destroyed frame (null) is
+ * refused.
+ */
+export function isTrustedSender(frame: SenderFrame | null | undefined, devOrigin?: string): boolean {
+  if (!frame) return false;
+  if (frame.parent !== null) return false;
+  return isTrustedRendererUrl(frame.url, devOrigin);
+}
+
 /**
  * Resolves a plain relative path inside root (no URL decoding). Returns null for anything that escapes
  * root (.., absolute after stripping leading separators, drive letters, NUL) or that names root itself.

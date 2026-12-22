@@ -18,7 +18,8 @@ import { killAllTrees } from './core/jobs/processTree';
 import { RunSecrets } from './core/jobs/runSecrets';
 import { SecretStore } from './core/secrets/secretStore';
 import { safeStorageCrypto } from './secretCrypto';
-import { pickFolder, registerIpc } from './ipc';
+import { pickFile, pickFolder, registerIpc } from './ipc';
+import { DocumentIntake } from './core/docs/documentIntake';
 import { hardenSession, hardenWebContents, type HardeningEvent } from './security/hardening';
 import { APP_ORIGIN, hasDebuggerSwitch } from './security/policy';
 
@@ -206,6 +207,7 @@ if (!app.requestSingleInstanceLock()) {
       dataFolder: new DataFolderGate(dataFolder, pickFolder, openIndex), index, secrets, projectQueue, editor, approvals, runtime,
       startRuntimeInstall: () => jobs.submit(RUNTIME_INSTALL_JOB, null, {}),
       notifications,
+      docs: new DocumentIntake(currentStore, pickFile),
     });
     let quitting = false;
     app.on('before-quit', (e) => {

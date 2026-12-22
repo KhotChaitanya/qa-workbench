@@ -116,6 +116,11 @@ export class FileStore {
     this.gate?.assertWritable(relPath);
     const abs = this.resolve(relPath);
     const dir = path.dirname(abs);
+    // Check the deepest folder that already exists before creating any: through a symlinked folder,
+    // mkdir would otherwise create the missing folders outside the data folder before the check.
+    // (A missing data root is simply created below, as before: nothing above it is ours to check.)
+    const existing = await this.existingAncestor(dir);
+    if (isInside(path.resolve(this.root), existing)) await this.assertRealInside(existing, relPath);
     await this.fs.mkdir(dir, { recursive: true });
     await this.assertRealInside(dir, relPath);
     await this.refuseSymlink(abs, relPath);
@@ -156,6 +161,18 @@ export class FileStore {
   private async assertRealInside(absDir: string, relPath: string): Promise<void> {
     const real = await this.fs.realpath(absDir);
     if (!isInside(await this.rootReal(), real)) throw new PathError(relPath, 'folder resolves outside the data folder (symlink)');
+  }
+
+  /** The folder itself or its nearest parent that exists (the data root always does). */
+  private async existingAncestor(dir: string): Promise<string> {
+    for (let d = dir; ; d = path.dirname(d)) {
+      try {
+        await this.fs.lstat(d);
+        return d;
+      } catch (e) {
+        if (code(e) !== 'ENOENT' || path.dirname(d) === d) throw e;
+      }
+    }
   }
 
   private async refuseSymlink(abs: string, relPath: string): Promise<void> {
