@@ -4,7 +4,8 @@
 //   into place, so a half-created project never shows up and a failed create leaves nothing behind.
 // - Writes of one project run on the shared per-project queue (approvals, editor saves), so they never
 //   interleave. Edits carry the hash of the app.yaml the user opened; a changed file is a conflict.
-// - Deeper checks (blocked lists, Android staging check rules, reachability) are F1-01b.
+// - Rules beyond the schema (blocked lists, Explore role, Android staging check, account pools) live in
+//   projectRules.ts (F1-01b); errors block a save, warnings are returned with it.
 import { randomBytes } from 'node:crypto';
 import { DataFileError, FileStore } from '../fileStore';
 import { assertUnchanged, ConflictError, currentHash, type ProjectQueue } from '../approvals/projectQueue';
@@ -12,6 +13,8 @@ import { decideHost } from '../guard/guardRules';
 import { NewerSchemaError } from '../schemaVersionGate';
 import { validateData, type DataInput, type DataOf, type SchemaError } from '../schemas';
 import { isValidSlug } from '../../security/policy';
+import { checkProjectRules, type RuleContext } from './projectRules';
+import { checkReachable, type FetchLike, type Reachability } from './reachability';
 
 export interface ProjectSummary {
   slug: string;
@@ -23,7 +26,13 @@ export interface ProjectProblem {
   slug: string;
   error: string;
 }
-export type SaveResult = { ok: true; slug: string; hash: string } | { ok: false; errors: SchemaError[] };
+export type SaveResult = { ok: true; slug: string; hash: string; warnings: SchemaError[] } | { ok: false; errors: SchemaError[]; warnings?: SchemaError[] };
+export interface ValidateResult {
+  errors: SchemaError[];
+  warnings: SchemaError[];
+  /** Only when asked for and only when there are no errors (never fetch a URL that failed a rule). */
+  reachability: Reachability[];
+}
 
 export interface Selection {
   get: () => Promise<string | null>;
@@ -50,10 +59,10 @@ const TEMPLATE_DIRS = ['release-notes/_incoming', 'knowledge', 'test-cases', 'te
 const errCode = (e: unknown) => (e as NodeJS.ErrnoException | undefined)?.code;
 const fail = (path: string, message: string): SaveResult => ({ ok: false, errors: [{ path, message }] });
 
-/** Schema check plus the rules FR-01 puts on a project (staging hosts must be allowed domains). */
-export function validateProject(input: unknown): { ok: true; app: DataOf<'app'> } | { ok: false; errors: SchemaError[] } {
+/** Schema check plus the rules FR-01 puts on a project. Without a context only the schema and the allowed-domain rule run. */
+export function validateProject(input: unknown, ctx?: RuleContext): { ok: true; app: DataOf<'app'>; warnings: SchemaError[] } | { ok: false; errors: SchemaError[]; warnings: SchemaError[] } {
   const r = validateData('app', structuredClone(input));
-  if (!r.ok) return r;
+  if (!r.ok) return { ...r, warnings: [] };
   const app = r.value;
   const errors: SchemaError[] = [];
   const web = app.web;
@@ -72,7 +81,9 @@ export function validateProject(input: unknown): { ok: true; app: DataOf<'app'> 
       if (!decideHost(host, rules).allow) errors.push({ path: p, message: `host "${host}" is not in the allowed domains` });
     }
   }
-  return errors.length ? { ok: false, errors } : { ok: true, app };
+  const rules = ctx ? checkProjectRules(app, ctx) : { errors: [], warnings: [] };
+  errors.push(...rules.errors);
+  return errors.length ? { ok: false, errors, warnings: rules.warnings } : { ok: true, app, warnings: rules.warnings };
 }
 
 export class ProjectService {
@@ -82,7 +93,34 @@ export class ProjectService {
     private readonly selection: Selection,
     /** Called after a project's files changed (index.sync(project)). */
     private readonly onChanged: (slug: string) => void = () => undefined,
+    private readonly fetchImpl?: FetchLike,
   ) {}
+
+  /** Global blocked lists and, for an existing project, its accounts. */
+  private async context(slug: string | null): Promise<RuleContext> {
+    const store = this.store();
+    const wb = await store.readData('workbench', 'workbench.yaml');
+    let accounts: RuleContext['accounts'] = [];
+    if (slug && isValidSlug(slug)) {
+      try {
+        accounts = (await store.readData('accounts', store.projectPath(slug, 'accounts.yaml'))).accounts;
+      } catch (e) {
+        if (errCode(e) !== 'ENOENT') throw e;
+      }
+    }
+    return { blockedDomains: wb.blockedDomains, blockedPackages: wb.blockedPackages, accounts };
+  }
+
+  /** "Validate" (FR-01 AC6): every rule, plus a reachability check of the staging URLs when asked. */
+  async validate(slug: string | null, input: unknown, reach: boolean): Promise<ValidateResult> {
+    const v = validateProject(input, await this.context(slug));
+    if (!v.ok) return { errors: v.errors, warnings: v.warnings, reachability: [] };
+    const web = v.app.platforms.includes('web') ? v.app.web : undefined;
+    if (!reach || !web) return { errors: [], warnings: v.warnings, reachability: [] };
+    const reachability = await checkReachable(Object.entries(web.baseUrls).map(([name, url]) => ({ name, url })), this.fetchImpl);
+    const warnings = [...v.warnings, ...reachability.filter((x) => !x.ok).map((x) => ({ path: `/web/baseUrls/${x.name}`, message: `staging is not reachable (${x.error ?? 'error'}); you can still save, runs check again` }))];
+    return { errors: [], warnings, reachability };
+  }
 
   /** Every project, plus folders whose app.yaml cannot be used. Archived projects are included. */
   async list(): Promise<{ projects: ProjectSummary[]; problems: ProjectProblem[]; selected: string | null }> {
@@ -119,10 +157,13 @@ export class ProjectService {
 
   /** New project from the template (FR-01 AC1/AC2). */
   async create(input: unknown): Promise<SaveResult> {
-    const v = validateProject(input);
-    if (!v.ok) return v;
-    const app = { ...v.app, archived: false };
-    return this.queue.run(app.slug, async () => {
+    const pre = validateProject(input); // schema only: gives the slug to queue on
+    if (!pre.ok) return pre;
+    return this.queue.run(pre.app.slug, async () => {
+      // Every rule, inside the queue, so it sees the files the write will see.
+      const v = validateProject(input, await this.context(null));
+      if (!v.ok) return v;
+      const app = { ...v.app, archived: false };
       const store = this.store();
       const target = store.projectPath(app.slug);
       if (await store.exists(target)) return fail('/slug', 'A project with this slug exists.');
@@ -138,17 +179,19 @@ export class ProjectService {
         throw e;
       }
       this.onChanged(app.slug);
-      return { ok: true, slug: app.slug, hash: (await currentHash(store, `${target}/app.yaml`)) ?? '' };
+      return { ok: true, slug: app.slug, hash: (await currentHash(store, `${target}/app.yaml`)) ?? '', warnings: v.warnings };
     });
   }
 
   /** Saves an edited app.yaml. The slug cannot change; archiving has its own call. */
   async update(slug: string, input: unknown, expectedHash: string): Promise<SaveResult> {
     if (!isValidSlug(slug)) return fail('/slug', 'invalid project slug');
-    const v = validateProject(input);
-    if (!v.ok) return v;
-    if (v.app.slug !== slug) return fail('/slug', 'The slug of an existing project cannot be changed.');
+    const pre = validateProject(input);
+    if (!pre.ok) return pre;
+    if (pre.app.slug !== slug) return fail('/slug', 'The slug of an existing project cannot be changed.');
     return this.queue.run(slug, async () => {
+      const v = validateProject(input, await this.context(slug));
+      if (!v.ok) return v;
       const store = this.store();
       const rel = store.projectPath(slug, 'app.yaml');
       try {
@@ -162,7 +205,7 @@ export class ProjectService {
       const current = await store.readData('app', rel);
       await store.writeData('app', rel, { ...v.app, archived: current.archived } as DataInput<'app'>);
       this.onChanged(slug);
-      return { ok: true, slug, hash: (await currentHash(store, rel)) ?? '' };
+      return { ok: true, slug, hash: (await currentHash(store, rel)) ?? '', warnings: v.warnings };
     });
   }
 

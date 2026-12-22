@@ -71,6 +71,7 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
   handle('project.list', devOrigin, () => services.projects.list());
   handle('project.get', devOrigin, (req) => services.projects.get(req.slug));
   handle('project.save', devOrigin, (req) => (req.mode === 'create' ? services.projects.create(req.app) : services.projects.update(req.slug, req.app, req.expectedHash)));
+  handle('project.validate', devOrigin, (req) => services.projects.validate(req.slug, req.app, req.reach));
   handle('project.setArchived', devOrigin, async (req) => {
     await services.projects.setArchived(req.slug, req.archived);
     return { ok: true as const };

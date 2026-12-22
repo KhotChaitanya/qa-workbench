@@ -21,11 +21,16 @@ export interface ProjectFormModel {
   roles: string;
   loginCheckUrl: string;
   loggedInSelector: string;
+  exploreRole: string;
+  sessionMode: 'per-consumer' | 'single-session';
+  sessionTtlMin: string;
+  sessionStorageAuth: boolean;
   packageName: string;
   launchActivity: string;
   versionNamePattern: string;
   launchSelector: string;
   launchText: string;
+  strictProxy: boolean;
   jiraProjectKey: string;
   jiraIssueType: string;
   repoUrl: string;
@@ -56,7 +61,8 @@ export function emptyForm(): ProjectFormModel {
   return {
     name: '', slug: '', web: true, android: false,
     baseUrls: [{ key: 'main', url: '' }], allowedDomains: '', thirdParty: '', loginType: 'password', roles: '', loginCheckUrl: '', loggedInSelector: '',
-    packageName: '', launchActivity: '', versionNamePattern: '', launchSelector: '', launchText: '',
+    exploreRole: '', sessionMode: 'per-consumer', sessionTtlMin: '60', sessionStorageAuth: false,
+    packageName: '', launchActivity: '', versionNamePattern: '', launchSelector: '', launchText: '', strictProxy: false,
     jiraProjectKey: '', jiraIssueType: '', repoUrl: '', branch: '',
   };
 }
@@ -83,11 +89,16 @@ export function formFromApp(app: Obj): ProjectFormModel {
     roles: list(web['roles']),
     loginCheckUrl: str(web['loginCheckUrl']),
     loggedInSelector: str(web['loggedInSelector']),
+    exploreRole: str(web['exploreRole']),
+    sessionMode: web['sessionMode'] === 'single-session' ? 'single-session' : 'per-consumer',
+    sessionTtlMin: typeof web['sessionTtlMin'] === 'number' ? String(web['sessionTtlMin']) : '60',
+    sessionStorageAuth: web['sessionStorageAuth'] === true,
     packageName: str(android['packageName']),
     launchActivity: str(android['launchActivity']),
     versionNamePattern: str(staging['versionNamePattern']),
     launchSelector: str(launch['selector']),
     launchText: str(launch['text']),
+    strictProxy: android['strictProxy'] === true,
     jiraProjectKey: str(jira['projectKey']),
     jiraIssueType: str(jira['issueType']),
     repoUrl: str(source['repoUrl']),
@@ -118,6 +129,13 @@ export function appFromForm(f: ProjectFormModel, original: Obj | null): Obj {
     web['roles'] = splitList(f.roles);
     put(web, 'loginCheckUrl', f.loginCheckUrl);
     put(web, 'loggedInSelector', f.loggedInSelector);
+    put(web, 'exploreRole', f.exploreRole.toLowerCase());
+    web['sessionMode'] = f.sessionMode;
+    web['sessionStorageAuth'] = f.sessionStorageAuth;
+    // A number when it is one; otherwise sent as typed so the main process reports it.
+    const ttl = f.sessionTtlMin.trim();
+    if (ttl === '') delete web['sessionTtlMin'];
+    else web['sessionTtlMin'] = /^\d+$/.test(ttl) ? Number(ttl) : ttl;
     app['web'] = web;
   } else delete app['web'];
 
@@ -134,6 +152,7 @@ export function appFromForm(f: ProjectFormModel, original: Obj | null): Obj {
       staging['launchCheck'] = launch;
     } else delete staging['launchCheck'];
     android['stagingCheck'] = staging;
+    android['strictProxy'] = f.strictProxy;
     app['android'] = android;
   } else delete app['android'];
 
@@ -164,10 +183,14 @@ const LABELS: [RegExp, string][] = [
   [/^\/web\/roles/, 'Roles'],
   [/^\/web\/loginCheckUrl/, 'Login check URL'],
   [/^\/web\/loggedInSelector/, 'Logged-in selector'],
+  [/^\/web\/exploreRole/, 'Explore role'],
+  [/^\/web\/sessionTtlMin/, 'Session lifetime'],
   [/^\/web/, 'Web'],
   [/^\/android\/packageName/, 'Package name'],
   [/^\/android\/launchActivity/, 'Launch activity'],
+  [/^\/android\/stagingCheck\/versionNamePattern/, 'Staging version pattern'],
   [/^\/android\/stagingCheck/, 'Staging check'],
+  [/^\/android\/strictProxy/, 'Strict proxy mode'],
   [/^\/android/, 'Android'],
   [/^\/jira/, 'Jira'],
   [/^\/source/, 'Source repository'],

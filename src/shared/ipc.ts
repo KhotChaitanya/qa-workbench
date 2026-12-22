@@ -7,6 +7,7 @@ const empty = z.object({}).strict();
 const slug = z.string().regex(/^[a-z0-9-]{1,40}$/);
 /** app.yaml as a plain object; its shape is checked by the data-file schema in the main process. */
 const appObject = z.record(z.string(), z.unknown());
+const problem = z.object({ path: z.string(), message: z.string() });
 const qaIdentity = z.object({ name: z.string().trim().min(1).max(200), code: z.string().regex(/^[A-Za-z0-9]{2,8}$/) }).strict();
 const candidateCheck = z.union([
   z.object({ ok: z.literal(true), state: z.enum(['missing', 'empty', 'existing']) }),
@@ -83,9 +84,18 @@ export const ipcSchemas = {
       z.object({ mode: z.literal('update'), slug, app: appObject, expectedHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
     ]),
     response: z.union([
-      z.object({ ok: z.literal(true), slug: z.string(), hash: z.string() }),
-      z.object({ ok: z.literal(false), errors: z.array(z.object({ path: z.string(), message: z.string() })) }),
+      z.object({ ok: z.literal(true), slug: z.string(), hash: z.string(), warnings: z.array(problem) }),
+      z.object({ ok: z.literal(false), errors: z.array(problem), warnings: z.array(problem).optional() }),
     ]),
+  },
+  /** "Validate" (FR-01 AC6): all rules; with reach, a GET of each staging URL (no redirects followed) once the rules pass. */
+  'project.validate': {
+    request: z.object({ slug: slug.nullable(), app: appObject, reach: z.boolean() }).strict(),
+    response: z.object({
+      errors: z.array(problem),
+      warnings: z.array(problem),
+      reachability: z.array(z.object({ name: z.string(), url: z.string(), ok: z.boolean(), status: z.number().int().optional(), error: z.string().optional() })),
+    }),
   },
   'project.setArchived': { request: z.object({ slug, archived: z.boolean() }).strict(), response: z.object({ ok: z.literal(true) }) },
   'project.select': { request: z.object({ slug: slug.nullable() }).strict(), response: z.object({ ok: z.literal(true) }) },

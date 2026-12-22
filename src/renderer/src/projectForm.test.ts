@@ -16,6 +16,8 @@ const existing = {
     roles: ['admin', 'buyer'],
     sessionTtlMin: 30,
     sessionMode: 'single-session',
+    sessionStorageAuth: true,
+    exploreRole: 'buyer',
     loginCheckUrl: 'https://staging.demo.test/me',
     loggedInSelector: '#avatar',
   },
@@ -30,7 +32,7 @@ describe('project form', () => {
   });
 
   it('a new project from the form passes the main-process validation', () => {
-    const f = { ...emptyForm(), name: 'Demo Shop', slug: slugFromName('Demo Shop'), allowedDomains: 'Staging.Demo.test\n*.cdn.demo.test', roles: 'Admin, buyer buyer', loginCheckUrl: 'https://staging.demo.test/me', loggedInSelector: '#avatar' };
+    const f = { ...emptyForm(), name: 'Demo Shop', slug: slugFromName('Demo Shop'), allowedDomains: 'Staging.Demo.test\n*.cdn.demo.test', roles: 'Admin, buyer buyer', loginCheckUrl: 'https://staging.demo.test/me', loggedInSelector: '#avatar', exploreRole: 'Buyer' };
     f.baseUrls = [{ key: 'main', url: ' https://staging.demo.test/ ' }];
     const app = appFromForm(f, null);
     expect(app).toMatchObject({ slug: 'demo-shop', platforms: ['web'], web: { allowedDomains: ['staging.demo.test', '*.cdn.demo.test'], roles: ['admin', 'buyer'], baseUrls: { main: 'https://staging.demo.test/' } } });

@@ -19,6 +19,7 @@ beforeEach(async () => {
   root = path.join(tmp, 'data');
   outside = path.join(tmp, 'outside');
   await fs.mkdir(path.join(root, 'apps'), { recursive: true });
+  await fs.writeFile(path.join(root, 'workbench.yaml'), 'schemaVersion: 1\nqaIdentity: { name: Chaitanya Khot, code: CK01 }\nblockedDomains: [www.demo.com, "*.prod.demo.test"]\nblockedPackages: [com.demo.shop]\n');
   await fs.mkdir(outside);
   selected = null;
   changed = [];
@@ -44,6 +45,7 @@ const webApp = (o: Record<string, unknown> = {}) => ({
     roles: ['admin', 'buyer'],
     loginCheckUrl: 'https://staging.demo.test/account',
     loggedInSelector: '[data-test=avatar]',
+    exploreRole: 'buyer',
   },
   ...o,
 });

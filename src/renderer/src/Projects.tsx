@@ -1,10 +1,11 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { invoke } from './api';
-import { appFromForm, describeError, emptyForm, formFromApp, LOGIN_TYPES, slugFromName, type ProjectFormModel } from './projectForm';
+import { appFromForm, describeError, emptyForm, formFromApp, LOGIN_TYPES, slugFromName, splitList, type ProjectFormModel } from './projectForm';
 import type { IpcResponse } from '../../shared/ipc';
 
 export type ProjectList = IpcResponse<'project.list'>;
 type Summary = ProjectList['projects'][number];
+type Validation = IpcResponse<'project.validate'>;
 
 const platformText = (p: Summary['platforms']) => p.map((x) => (x === 'web' ? 'Web' : 'Android')).join(' + ');
 
@@ -39,6 +40,7 @@ export function ProjectsPage({ list, onChanged, adding, onAddDone }: { list: Pro
   const [mode, setMode] = useState<Mode>({ kind: 'view' });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string[]>([]);
   const current = adding ? ({ kind: 'create' } as const) : mode;
 
   const close = () => {
@@ -74,8 +76,9 @@ export function ProjectsPage({ list, onChanged, adding, onAddDone }: { list: Pro
         key={current.kind === 'edit' ? current.slug : 'new'}
         original={current.kind === 'edit' ? { app: current.app, hash: current.hash, slug: current.slug } : null}
         onCancel={close}
-        onSaved={async (slug) => {
+        onSaved={async (slug, warnings) => {
           close();
+          setNotice(warnings);
           await onChanged(slug);
         }}
       />
@@ -89,6 +92,12 @@ export function ProjectsPage({ list, onChanged, adding, onAddDone }: { list: Pro
   return (
     <section className="projects" aria-label="Projects">
       {error && <p className="error" role="alert">{error}</p>}
+      {notice.length > 0 && (
+        <div className="warnings" role="status" data-testid="project-saved-warnings">
+          <p>Saved, with warnings:</p>
+          <ul>{notice.map((m, i) => <li key={i}>{m}</li>)}</ul>
+        </div>
+      )}
       {list.projects.length === 0 ? (
         <div className="panel empty-state">
           <h2>Add your first project</h2>
@@ -162,11 +171,12 @@ function ProjectRows({ title, testId, children }: { title: string; testId?: stri
   );
 }
 
-function ProjectForm({ original, onCancel, onSaved }: { original: { app: Record<string, unknown>; hash: string; slug: string } | null; onCancel: () => void; onSaved: (slug: string) => Promise<void> }) {
+function ProjectForm({ original, onCancel, onSaved }: { original: { app: Record<string, unknown>; hash: string; slug: string } | null; onCancel: () => void; onSaved: (slug: string, warnings: string[]) => Promise<void> }) {
   const [f, setF] = useState<ProjectFormModel>(() => (original ? formFromApp(original.app) : emptyForm()));
   const [slugTouched, setSlugTouched] = useState(original !== null);
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [checked, setChecked] = useState<Validation | null>(null);
   const set = <K extends keyof ProjectFormModel>(k: K, v: ProjectFormModel[K]) => setF((x) => ({ ...x, [k]: v }));
   const creating = original === null;
 
@@ -179,7 +189,7 @@ function ProjectForm({ original, onCancel, onSaved }: { original: { app: Record<
       const r = original
         ? await invoke('project.save', { mode: 'update', slug: original.slug, app, expectedHash: original.hash })
         : await invoke('project.save', { mode: 'create', app });
-      if (r.ok) await onSaved(r.slug);
+      if (r.ok) await onSaved(r.slug, r.warnings.map(describeError));
       else setErrors(r.errors.map(describeError));
     } catch (err) {
       setErrors([String(err instanceof Error ? err.message : err)]);
@@ -188,7 +198,22 @@ function ProjectForm({ original, onCancel, onSaved }: { original: { app: Record<
     }
   }
 
+  // "Validate" (FR-01 AC6): every rule, then the staging URLs are contacted (only if the rules pass).
+  async function validate() {
+    setBusy(true);
+    setErrors([]);
+    setChecked(null);
+    try {
+      setChecked(await invoke('project.validate', { slug: original?.slug ?? null, app: appFromForm(f, original?.app ?? null), reach: true }));
+    } catch (err) {
+      setErrors([String(err instanceof Error ? err.message : err)]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const needsLoginCheck = f.loginType !== 'custom';
+  const roleList = splitList(f.roles);
   return (
     <form className="panel project-form" onSubmit={submit} aria-labelledby="project-form-title" data-testid="project-form">
       <h2 id="project-form-title">{creating ? 'Add project' : `Edit ${original.slug}`}</h2>
@@ -221,7 +246,7 @@ function ProjectForm({ original, onCancel, onSaved }: { original: { app: Record<
                 {f.baseUrls.length > 1 && <button type="button" className="ghost" aria-label="Remove URL" onClick={() => set('baseUrls', f.baseUrls.filter((_, j) => j !== i))}>×</button>}
               </span>
             ))}
-            <span><button type="button" className="ghost small" onClick={() => set('baseUrls', [...f.baseUrls, { key: '', url: '' }])}>+ URL</button></span>
+            <span><button type="button" className="ghost small" onClick={() => set('baseUrls', [...f.baseUrls, { key: `url${f.baseUrls.length + 1}`, url: '' }])}>+ URL</button></span>
           </div>
           <div className="form-grid">
             <Field label="Allowed domains" hint="one per line; *.example.com for sub-domains">
@@ -248,6 +273,25 @@ function ProjectForm({ original, onCancel, onSaved }: { original: { app: Record<
                 </Field>
               </>
             )}
+            <Field label="Explore role" hint="a low-privilege role">
+              <select value={f.exploreRole} onChange={(e) => set('exploreRole', e.target.value)} data-testid="pf-explore">
+                <option value="">{roleList.length ? 'Choose…' : 'Add roles first'}</option>
+                {roleList.map((r) => <option key={r} value={r}>{r}</option>)}
+                {f.exploreRole && !roleList.includes(f.exploreRole) && <option value={f.exploreRole}>{f.exploreRole} (not a role)</option>}
+              </select>
+            </Field>
+            <Field label="Session mode" hint="single-session: one login per account">
+              <select value={f.sessionMode} onChange={(e) => set('sessionMode', e.target.value as ProjectFormModel['sessionMode'])} data-testid="pf-session-mode">
+                <option value="per-consumer">per-consumer</option>
+                <option value="single-session">single-session</option>
+              </select>
+            </Field>
+            <Field label="Session lifetime" hint="minutes">
+              <input inputMode="numeric" value={f.sessionTtlMin} onChange={(e) => set('sessionTtlMin', e.target.value)} />
+            </Field>
+          </div>
+          <div className="checks">
+            <label><input type="checkbox" checked={f.sessionStorageAuth} onChange={(e) => set('sessionStorageAuth', e.target.checked)} /> The app keeps its login in session storage</label>
           </div>
         </fieldset>
       )}
@@ -266,8 +310,16 @@ function ProjectForm({ original, onCancel, onSaved }: { original: { app: Record<
               <input className="mono" value={f.versionNamePattern} onChange={(e) => set('versionNamePattern', e.target.value)} placeholder="-staging$" data-testid="pf-version" />
             </Field>
             <Field label="Staging-only element" hint="optional selector shown at launch">
-              <input className="mono" value={f.launchSelector} onChange={(e) => set('launchSelector', e.target.value)} />
+              <input className="mono" value={f.launchSelector} onChange={(e) => set('launchSelector', e.target.value)} data-testid="pf-launch" />
             </Field>
+            {f.launchSelector.trim() && (
+              <Field label="Element text" hint="optional">
+                <input value={f.launchText} onChange={(e) => set('launchText', e.target.value)} placeholder="STAGING" />
+              </Field>
+            )}
+          </div>
+          <div className="checks">
+            <label><input type="checkbox" checked={f.strictProxy} onChange={(e) => set('strictProxy', e.target.checked)} data-testid="pf-strict" /> Strict proxy mode (needed when the launch check is the only check)</label>
           </div>
           <p className="fineprint">At least one staging check is required, so a production build is never tested.</p>
         </fieldset>
@@ -297,13 +349,41 @@ function ProjectForm({ original, onCancel, onSaved }: { original: { app: Record<
           <ul>{errors.map((m, i) => <li key={i}>{m}</li>)}</ul>
         </div>
       )}
+      {checked && <ValidationResult v={checked} />}
       <div className="actions">
         <button type="submit" className="primary" disabled={busy} data-testid="pf-save">
           {busy ? 'Saving…' : creating ? 'Create project' : 'Save changes'}
         </button>
+        <button type="button" onClick={() => void validate()} disabled={busy} data-testid="pf-validate">Validate</button>
         <button type="button" className="ghost" onClick={onCancel} disabled={busy}>Cancel</button>
       </div>
     </form>
+  );
+}
+
+function ValidationResult({ v }: { v: Validation }) {
+  if (v.errors.length > 0) {
+    return (
+      <div className="readonly" role="alert" data-testid="pf-validation">
+        <p>Problems (staging was not contacted):</p>
+        <ul>{v.errors.map((e, i) => <li key={i}>{describeError(e)}</li>)}</ul>
+        {v.warnings.length > 0 && <ul>{v.warnings.map((e, i) => <li key={i}>Warning: {describeError(e)}</li>)}</ul>}
+      </div>
+    );
+  }
+  return (
+    <div className={v.warnings.length ? 'warnings' : 'note-box'} role="status" data-testid="pf-validation">
+      {v.reachability.length > 0 && (
+        <ul className="reach">
+          {v.reachability.map((r) => (
+            <li key={r.name} className={r.ok ? 'ok' : 'bad'}>
+              {r.ok ? '✓' : '×'} <code>{r.name}</code> {r.url} {r.ok ? `(HTTP ${r.status ?? '?'})` : `(${r.error ?? 'error'})`}
+            </li>
+          ))}
+        </ul>
+      )}
+      {v.warnings.length > 0 ? <ul>{v.warnings.map((e, i) => <li key={i}>{describeError(e)}</li>)}</ul> : <p>All checks passed.</p>}
+    </div>
   );
 }
 
