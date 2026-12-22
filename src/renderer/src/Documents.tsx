@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { invoke } from './api';
 import type { DocTypeDto, IpcResponse, ManifestEntryDto } from '../../shared/ipc';
+import { ColumnMapper, type SheetDocType } from './ColumnMapper';
 
 // Config tab, documents and sheets of the selected project (FR-02 US-DI-01, PRD F-01).
 const TYPES: { id: DocTypeDto; label: string; formats: string }[] = [
@@ -13,12 +14,15 @@ const TYPES: { id: DocTypeDto; label: string; formats: string }[] = [
 type Lists = IpcResponse<'docs.list'>;
 const sameModule = (a: string | undefined, b: string) => (a ?? '').toLowerCase() === b.trim().toLowerCase();
 const fileName = (e: ManifestEntryDto) => e.files[0]?.split('/').pop() ?? '';
+const isSheet = (t: DocTypeDto): t is SheetDocType => t === 'test-case-sheet' || t === 'bug-sheet';
+type MapTarget = { docType: SheetDocType; id: string; title: string };
 
 export function DocumentsPanel({ slug }: { slug: string }) {
   const [lists, setLists] = useState<Lists | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<DocTypeDto | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [mapping, setMapping] = useState<MapTarget | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -32,12 +36,32 @@ export function DocumentsPanel({ slug }: { slug: string }) {
     invoke('docs.list', { slug }).then(setLists, (e: unknown) => setError(String(e instanceof Error ? e.message : e)));
   }, [slug]);
 
+  // AC1: after a sheet upload the mapping opens, unless its header already has a saved mapping (AC2).
+  async function afterSheetUpload(docType: SheetDocType, entry: ManifestEntryDto, msg: string) {
+    const r = await invoke('sheets.inspect', { slug, docType, id: entry.id });
+    if (r.ok && r.tabs.some((t) => t.saved)) setNotice(`${msg} Its columns match a saved mapping.`);
+    else setMapping({ docType, id: entry.id, title: entry.title });
+  }
+
   return (
     <section className="panel documents" aria-label="Documents" data-testid="documents">
       <h2>Documents and sheets</h2>
       <p className="muted small-text">Knowledge and Test Design use the <strong>current</strong> document of each module.</p>
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p className="note ok" role="status" data-testid="doc-notice">{notice}</p>}
+      {mapping && (
+        <ColumnMapper
+          key={`${mapping.docType}/${mapping.id}`}
+          slug={slug}
+          {...mapping}
+          onClose={() => setMapping(null)}
+          onSaved={async (msg) => {
+            setNotice(msg);
+            setMapping(null);
+            await refresh();
+          }}
+        />
+      )}
       {lists &&
         TYPES.map((t) => (
           <DocType
@@ -50,10 +74,16 @@ export function DocumentsPanel({ slug }: { slug: string }) {
               setNotice(null);
               setOpen(v ? t.id : null);
             }}
-            onChanged={async (msg) => {
+            onMap={(e) => {
+              setNotice(null);
+              if (isSheet(t.id)) setMapping({ docType: t.id, id: e.id, title: e.title });
+            }}
+            onChanged={async (msg, entry) => {
               setNotice(msg);
               setOpen(null);
+              setMapping(null);
               await refresh();
+              if (entry && isSheet(t.id)) await afterSheetUpload(t.id, entry, msg);
             }}
           />
         ))}
@@ -61,13 +91,14 @@ export function DocumentsPanel({ slug }: { slug: string }) {
   );
 }
 
-function DocType({ slug, type, list, open, onOpen, onChanged }: {
+function DocType({ slug, type, list, open, onOpen, onMap, onChanged }: {
   slug: string;
   type: (typeof TYPES)[number];
   list: Lists[DocTypeDto];
   open: boolean;
   onOpen: (v: boolean) => void;
-  onChanged: (msg: string) => Promise<void>;
+  onMap: (e: ManifestEntryDto) => void;
+  onChanged: (msg: string, entry?: ManifestEntryDto) => Promise<void>;
 }) {
   const [confirm, setConfirm] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -106,16 +137,21 @@ function DocType({ slug, type, list, open, onOpen, onChanged }: {
                 <td className="mono">{e.date}</td>
                 <td><span className={`badge ${e.status}`}>{e.status}</span></td>
                 <td className="row-end">
-                  {e.status === 'superseded' &&
-                    (confirm === e.id ? (
-                      <span className="row-actions">
-                        <span className="muted small-text">Replace the current one{e.module ? ` for ${e.module}` : ''}?</span>
-                        <button className="small" onClick={() => void makeCurrent(e.id)}>Yes</button>
-                        <button className="ghost small" onClick={() => setConfirm(null)}>No</button>
-                      </span>
-                    ) : (
-                      <button className="ghost small" onClick={() => setConfirm(e.id)}>Make current</button>
-                    ))}
+                  <div className="doc-actions">
+                    {e.status === 'superseded' &&
+                      (confirm === e.id ? (
+                        <span className="row-actions">
+                          <span className="muted small-text">Replace the current one{e.module ? ` for ${e.module}` : ''}?</span>
+                          <button className="small" onClick={() => void makeCurrent(e.id)}>Yes</button>
+                          <button className="ghost small" onClick={() => setConfirm(null)}>No</button>
+                        </span>
+                      ) : (
+                        <button className="ghost small" onClick={() => setConfirm(e.id)}>Make current</button>
+                      ))}
+                    {isSheet(type.id) && confirm !== e.id && (
+                      <button className="ghost small" onClick={() => onMap(e)} data-testid={`map-open-${e.id}`}>Columns…</button>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}
@@ -136,7 +172,7 @@ function UploadForm({ slug, type, entries, onCancel, onDone }: {
   type: (typeof TYPES)[number];
   entries: ManifestEntryDto[];
   onCancel: () => void;
-  onDone: (msg: string) => Promise<void>;
+  onDone: (msg: string, entry?: ManifestEntryDto) => Promise<void>;
 }) {
   const [title, setTitle] = useState('');
   const [module, setModule] = useState('');
@@ -157,7 +193,7 @@ function UploadForm({ slug, type, entries, onCancel, onDone }: {
       const r = await invoke('docs.pickAndUpload', { slug, docType: type.id, title: opt(title), module: opt(module), version: opt(version), date, makeCurrent });
       if (r.cancelled) return;
       if ('error' in r) setError(r.error);
-      else await onDone(`Uploaded ${r.entry.title} as ${r.entry.id}${r.superseded.length ? `; ${r.superseded.join(', ')} superseded` : ''}.`);
+      else await onDone(`Uploaded ${r.entry.title} as ${r.entry.id}${r.superseded.length ? `; ${r.superseded.join(', ')} superseded` : ''}.`, r.entry);
     } catch (err) {
       setError(String(err instanceof Error ? err.message : err));
     } finally {

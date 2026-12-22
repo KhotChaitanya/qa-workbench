@@ -24,6 +24,8 @@ const manifestEntry = z.object({
 });
 export type ManifestEntryDto = z.infer<typeof manifestEntry>;
 export type DocTypeDto = z.infer<typeof docType>;
+const sheetDocType = z.enum(['test-case-sheet', 'bug-sheet']);
+const docId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
 const qaIdentity = z.object({ name: z.string().trim().min(1).max(200), code: z.string().regex(/^[A-Za-z0-9]{2,8}$/) }).strict();
 const candidateCheck = z.union([
   z.object({ ok: z.literal(true), state: z.enum(['missing', 'empty', 'existing']) }),
@@ -95,6 +97,44 @@ export const ipcSchemas = {
   'docs.setCurrent': {
     request: z.object({ slug, docType, id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/) }).strict(),
     response: z.union([z.object({ ok: z.literal(true), superseded: z.array(z.string()) }), z.object({ ok: z.literal(false), error: z.string() })]),
+  },
+  /** Tabs of an uploaded sheet: first rows, header row in use, saved or suggested column mapping, missing required fields (F1-03). */
+  'sheets.inspect': {
+    request: z.object({ slug, docType: sheetDocType, id: docId }).strict(),
+    response: z.union([
+      z.object({
+        ok: z.literal(true),
+        kind: z.enum(['test-cases', 'bugs']),
+        tabs: z.array(
+          z.object({
+            name: z.string(),
+            hidden: z.boolean(),
+            rows: z.array(z.array(z.string())),
+            headerRow: z.number().int(),
+            headers: z.array(z.string()),
+            saved: z.record(z.string(), z.string()).nullable(),
+            suggested: z.record(z.string(), z.string()),
+            missing: z.array(z.string()),
+            knownRows: z.array(z.number().int()),
+          }),
+        ),
+      }),
+      z.object({ ok: z.literal(false), error: z.string() }),
+    ]),
+  },
+  /** Saves the column mapping of one tab's header row in columns.yaml, keyed by the header signature (FR-02 US-DI-02). */
+  'sheets.saveMapping': {
+    request: z
+      .object({
+        slug,
+        docType: sheetDocType,
+        id: docId,
+        tab: z.string().min(1).max(300),
+        headerRow: z.number().int().min(0).max(9),
+        columns: z.record(z.string().regex(/^[A-Za-z]{1,40}$/), z.string().max(200)),
+      })
+      .strict(),
+    response: z.union([z.object({ ok: z.literal(true), missing: z.array(z.string()) }), z.object({ ok: z.literal(false), error: z.string() })]),
   },
   /** Projects (F1-01a): every project incl. archived ones, unusable project folders, and the remembered selection. */
   'project.list': {

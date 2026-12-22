@@ -50,7 +50,8 @@ code, .mono { font-family: var(--mono); }
 .tab:hover { color: var(--text); }
 .tab.active { color: var(--text); border-image: linear-gradient(90deg, var(--accent-1), var(--accent-2), var(--accent-3)) 1; }
 .content { padding: 28px; overflow: auto; }
-.content > * { max-width: 980px; }
+.content > * { max-width: 980px; margin-left: auto; margin-right: auto; }
+.content > .page-title { margin-left: auto; margin-right: auto; }
 .page-title { font-size: 28px; letter-spacing: -0.02em; margin: 0 0 6px; }
 .muted { color: var(--text-2); }
 
@@ -194,16 +195,36 @@ button.ghost { background: rgba(255, 255, 255, 0.03); }
 .doc-table td { padding: 8px 8px 8px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
 .doc-table tr.superseded td { color: var(--text-2); }
 .doc-table .file { display: block; font-size: 11px; margin-top: 2px; overflow-wrap: anywhere; }
-.doc-table .row-end { text-align: right; white-space: nowrap; }
+.doc-table .row-end { text-align: right; }
 .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font: 11px var(--mono); border: 1px solid var(--border-strong); }
 .badge.current { color: #86efac; border-color: rgba(134, 239, 172, 0.4); background: rgba(134, 239, 172, 0.07); }
 .badge.superseded { color: var(--text-3); }
 .upload-form { display: grid; gap: 12px; margin: 12px 0; padding: 14px; border: 1px dashed var(--border-strong); border-radius: 10px; }
 .field input[type='date'] { color-scheme: dark; }
 .doc-table { table-layout: fixed; }
-.doc-table th:nth-child(1) { width: 32%; }
-.doc-table th:nth-child(2) { width: 17%; }
-.doc-table th:nth-child(3) { width: 11%; }
+.doc-table th:nth-child(1) { width: 27%; }
+.doc-table th:nth-child(2) { width: 14%; }
+.doc-table th:nth-child(3) { width: 9%; }
 .doc-table th:nth-child(4) { width: 13%; }
 .doc-table th:nth-child(5) { width: 12%; }
 .doc-table td { overflow-wrap: anywhere; }
+
+/* Column mapping (F1-03) */
+.mapper { display: grid; gap: 12px; margin: 12px 0 20px; padding: 14px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg-elev); }
+.mapper .panel-title { margin: 0; }
+.mapper-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 14px; align-items: end; }
+.mapper-grid .field select { width: 100%; font-size: 13px; padding: 8px 10px; }
+.mapper .field select.invalid { border-color: rgba(251, 191, 36, 0.6); }
+.mapper .req { color: var(--warn); }
+.sheet-preview { overflow: auto; max-height: 300px; border: 1px solid var(--border); border-radius: 8px; }
+.preview-table { border-collapse: collapse; font-size: 12px; min-width: 100%; }
+.preview-table th, .preview-table td { padding: 4px 8px; border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); text-align: left; vertical-align: top; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-table th { color: var(--text-3); font-weight: 400; position: sticky; left: 0; background: var(--bg-elev); }
+.preview-table tr.header td { color: var(--text); font-weight: 600; background: var(--accent-dim); }
+.preview-table tr.above td { color: var(--text-3); }
+/* Row actions: one flex row, right-aligned, so "Columns…" sits in the same place on every row. */
+.doc-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+.doc-actions button { white-space: nowrap; }
+.doc-actions .row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+.doc-actions .row-actions > .muted { flex-basis: 100%; text-align: right; }
+.doc-table td { vertical-align: middle; }

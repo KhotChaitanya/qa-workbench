@@ -7,6 +7,7 @@ import type { ApprovalService } from './core/approvals/approvalService';
 import type { EditorSaves, ProjectQueue } from './core/approvals/projectQueue';
 import type { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IntakeError, type DocumentIntake } from './core/docs/documentIntake';
+import { MappingError, type SheetMapping } from './core/sheets/sheetMapping';
 import type { DiskStatus } from './core/retention/diskSpace';
 import type { ProjectService } from './core/projects/projectService';
 import type { IndexService } from './core/index/indexService';
@@ -39,6 +40,7 @@ export interface Services {
   startRuntimeInstall: () => string;
   notifications: NotificationService;
   docs: DocumentIntake;
+  sheets: SheetMapping;
   /** Free space on the data folder's disk (C-13). */
   diskStatus: () => Promise<DiskStatus>;
   projects: ProjectService;
@@ -72,6 +74,23 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
       return { ok: true as const, ...(await services.docs.setCurrent(req.slug, req.docType, req.id)) };
     } catch (e) {
       if (e instanceof IntakeError) return { ok: false as const, error: e.message };
+      throw e;
+    }
+  });
+  // Sheet column mapping (F1-03): the sheet is found through its manifest entry, never a renderer path.
+  handle('sheets.inspect', devOrigin, async (req) => {
+    try {
+      return { ok: true as const, ...(await services.sheets.inspect(req.slug, req.docType, req.id)) };
+    } catch (e) {
+      if (e instanceof MappingError) return { ok: false as const, error: e.message };
+      throw e;
+    }
+  });
+  handle('sheets.saveMapping', devOrigin, async (req) => {
+    try {
+      return { ok: true as const, ...(await services.sheets.save(req.slug, req.docType, req.id, req.tab, req.headerRow, req.columns)) };
+    } catch (e) {
+      if (e instanceof MappingError) return { ok: false as const, error: e.message };
       throw e;
     }
   });

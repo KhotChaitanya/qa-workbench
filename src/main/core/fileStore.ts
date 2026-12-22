@@ -111,6 +111,15 @@ export class FileStore {
     return this.fs.readFile(abs, 'utf8');
   }
 
+  /** Raw bytes of a file (an uploaded document or sheet), same checks as readText, own size limit. */
+  async readBytes(relPath: string, maxBytes = 64 * 1024 * 1024): Promise<Buffer> {
+    const abs = await this.checkedExisting(relPath);
+    const st = await this.fs.stat(abs);
+    if (!st.isFile()) throw new PathError(relPath, 'not a file');
+    if (st.size > maxBytes) throw new PathError(relPath, `file larger than ${maxBytes} bytes`);
+    return this.fs.readFile(abs);
+  }
+
   /** Atomic write: same-folder temp file, fsync, rename with retries. */
   async writeAtomic(relPath: string, content: string | Uint8Array): Promise<void> {
     this.gate?.assertWritable(relPath);
