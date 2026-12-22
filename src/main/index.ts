@@ -19,7 +19,8 @@ import { RunSecrets } from './core/jobs/runSecrets';
 import { SecretStore } from './core/secrets/secretStore';
 import { safeStorageCrypto } from './secretCrypto';
 import { pickFolder, registerIpc } from './ipc';
-import { APP_ORIGIN, hasDebuggerSwitch, isPermissionAllowed, isTrustedRendererUrl } from './security/policy';
+import { hardenSession, hardenWebContents, type HardeningEvent } from './security/hardening';
+import { APP_ORIGIN, hasDebuggerSwitch } from './security/policy';
 
 // Dev server origin is trusted only in unpackaged development runs (electron-vite sets the variable).
 const devUrl = !app.isPackaged ? process.env['ELECTRON_RENDERER_URL'] : undefined;
@@ -54,6 +55,17 @@ function createWindow(): void {
   mainWindow.once('ready-to-show', () => mainWindow?.show());
   mainWindow.on('closed', () => (mainWindow = null));
   void mainWindow.loadURL(devUrl ?? `${APP_ORIGIN}/index.html`);
+}
+
+/** Each kind of blocked action is logged once per detail, so a hostile page cannot flood the log. */
+function logBlockedOnce(): (e: HardeningEvent) => void {
+  const seen = new Set<string>();
+  return (e) => {
+    const key = `${e.kind}:${e.detail}`;
+    if (seen.has(key) || seen.size > 200) return;
+    seen.add(key);
+    console.warn(`blocked ${e.kind}: ${e.detail}`);
+  };
 }
 
 function showMainWindow(): void {
@@ -117,23 +129,16 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow.focus();
   });
 
-  // Every web contents: no new windows, no navigation away from the app, no <webview>.
-  app.on('web-contents-created', (_event, contents) => {
-    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    const guard = (e: { preventDefault: () => void }, url: string): void => {
-      if (!isTrustedRendererUrl(url, devOrigin)) e.preventDefault();
-    };
-    contents.on('will-navigate', guard);
-    contents.on('will-redirect', guard);
-    contents.on('will-attach-webview', (e) => e.preventDefault());
-  });
+  // Every web contents and every session is locked down as it is created (C-12a, design §3.6).
+  const hardening = { devOrigin, onBlocked: logBlockedOnce() };
+  app.on('web-contents-created', (_event, contents) => hardenWebContents(contents, hardening));
+  app.on('session-created', (ses) => hardenSession(ses, hardening));
 
   void app.whenReady().then(async () => {
     // Test credentials a crashed run left behind are deleted before anything else starts (C-06d).
     const runSecrets = new RunSecrets(path.join(app.getPath('userData'), 'run-secrets'));
     await runSecrets.sweep().catch((e: unknown) => console.error('run-secrets sweep failed:', (e as Error).message));
-    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(isPermissionAllowed(permission)));
-    session.defaultSession.setPermissionCheckHandler((_wc, permission) => isPermissionAllowed(permission));
+    hardenSession(session.defaultSession, hardening); // no-op if session-created already did it
     handleAppProtocol(path.join(__dirname, '../renderer'));
     // The data folder must stay outside the app: the install folder when packaged, the repository in development.
     const appDir = app.isPackaged ? path.dirname(app.getAppPath()) : app.getAppPath();
