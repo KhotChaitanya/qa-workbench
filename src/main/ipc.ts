@@ -7,6 +7,7 @@ import type { ApprovalService } from './core/approvals/approvalService';
 import type { EditorSaves, ProjectQueue } from './core/approvals/projectQueue';
 import type { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IntakeError, type DocumentIntake } from './core/docs/documentIntake';
+import type { DiskStatus } from './core/retention/diskSpace';
 import type { IndexService } from './core/index/indexService';
 import type { NotificationService } from './core/notifications/notificationService';
 import type { RuntimeManager } from './core/runtime/runtimeManager';
@@ -37,6 +38,8 @@ export interface Services {
   startRuntimeInstall: () => string;
   notifications: NotificationService;
   docs: DocumentIntake;
+  /** Free space on the data folder's disk (C-13). */
+  diskStatus: () => Promise<DiskStatus>;
 }
 
 export function registerIpc(devOrigin: string | undefined, services: Services): void {
@@ -61,6 +64,7 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
       throw e;
     }
   });
+  handle('disk.status', devOrigin, () => services.diskStatus());
   handle('notifications.list', devOrigin, () => ({ unread: services.notifications.unread(), items: services.notifications.list() }));
   handle('notifications.markRead', devOrigin, (req) => ({ unread: services.notifications.markRead(req.ids) }));
   handle('index.status', devOrigin, async () => {

@@ -62,6 +62,8 @@ export const ipcSchemas = {
       z.object({ cancelled: z.literal(false), error: z.string() }),
     ]),
   },
+  /** Free space on the data folder's disk: low < 2 GB (warning), critical < 500 MB (runs refused). */
+  'disk.status': { request: empty, response: z.object({ free: z.number().nullable(), level: z.enum(['ok', 'low', 'critical']) }) },
   'notifications.list': {
     request: empty,
     response: z.object({

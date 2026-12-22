@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AsciiField } from './AsciiField';
 import { invoke } from './api';
 import { NotificationBell } from './NotificationBell';
+import { DiskBanner } from './DiskBanner';
 import { DataFolderSetup, DataFolderWarnings, ReadOnlyBanner } from './DataFolderSetup';
 import type { DataFolderStatusDto, IpcResponse } from '../../shared/ipc';
 
@@ -87,6 +88,7 @@ export function App() {
       <main className="content">
         {alert}
         <ReadOnlyBanner readOnly={folder.readOnly} />
+        <DiskBanner />
         <DataFolderWarnings warnings={folder.warnings} />
         <h1 className="page-title">{tab}</h1>
         <p className="muted">Not built yet.</p>

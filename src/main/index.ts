@@ -20,6 +20,9 @@ import { SecretStore } from './core/secrets/secretStore';
 import { safeStorageCrypto } from './secretCrypto';
 import { pickFile, pickFolder, registerIpc } from './ipc';
 import { DocumentIntake } from './core/docs/documentIntake';
+import { diskStatus, formatBytes, REFUSE_RUN_BELOW_BYTES, WARN_BELOW_BYTES } from './core/retention/diskSpace';
+import { RetentionService } from './core/retention/retention';
+import { RETENTION_JOB, retentionJob } from './core/retention/retentionJob';
 import { hardenSession, hardenWebContents, type HardeningEvent } from './security/hardening';
 import { APP_ORIGIN, hasDebuggerSwitch } from './security/policy';
 
@@ -99,7 +102,7 @@ function electronDesktop(): DesktopSink {
 }
 
 // Readable names for job types in notifications; features add theirs as they register jobs.
-const JOB_LABELS: Record<string, string> = { [RUNTIME_INSTALL_JOB]: 'Test runtime install' };
+const JOB_LABELS: Record<string, string> = { [RUNTIME_INSTALL_JOB]: 'Test runtime install', [RETENTION_JOB]: 'Evidence clean-up' };
 
 function spawnIndexWorker(): WorkerPort {
   const child = utilityProcess.fork(path.join(__dirname, 'indexWorker.js'), [], { serviceName: 'QA Workbench Index' });
@@ -155,8 +158,11 @@ if (!app.requestSingleInstanceLock()) {
     const reindex = (project: string) => void index.sync(project).catch(() => undefined);
     const editor = new EditorSaves(projectQueue, currentStore, reindex);
     const approvals = new ApprovalService(projectQueue, currentStore, reindex);
+    // Set once jobs and notifications exist (below); called when a data folder opens.
+    let afterOpen: (root: string) => void = () => undefined;
     const openIndex = (root: string): void => {
       currentRoot = root;
+      afterOpen(root);
       // Approvals a crash interrupted are finished first, so the index never sees half of one.
       void approvals
         .replayAll()
@@ -202,12 +208,37 @@ if (!app.requestSingleInstanceLock()) {
       logSink: (job, line) => void jobLogs.append(job.type, job.id, line),
     });
     jobs.register(RUNTIME_INSTALL_JOB, runtimeInstallJob(runtime)); // C-10b
-    notifyJobs(jobs, notifications, { label: (t) => JOB_LABELS[t] ?? t });
+    // Retention (C-13): traces and videos of old runs, shortly after the data folder opens.
+    const retention = new RetentionService(currentStore);
+    const keepRuns = async (): Promise<number> => (await currentStore().readData('workbench', 'workbench.yaml')).preferences.retentionRuns;
+    jobs.register(RETENTION_JOB, retentionJob(retention, keepRuns));
+    notifyJobs(jobs, notifications, { label: (t) => JOB_LABELS[t] ?? t, quietOnSuccess: new Set([RETENTION_JOB]) });
+    let retentionTimer: ReturnType<typeof setTimeout> | undefined;
+    afterOpen = (root) => {
+      clearTimeout(retentionTimer);
+      retentionTimer = setTimeout(() => {
+        if (!dataFolder.gate.readOnly) void Promise.resolve().then(() => jobs.submit(RETENTION_JOB, null, {})).catch(() => undefined);
+      }, 30_000);
+      // Low disk: told once per data folder open; the banner (disk.status) keeps showing it.
+      void diskStatus(root).then((d) => {
+        if (d.level === 'ok' || d.free === null) return;
+        notifications.add({
+          kind: 'problem',
+          key: 'disk-space',
+          title: d.level === 'critical' ? 'Disk almost full: runs are blocked' : 'Disk space is low',
+          body: `${formatBytes(d.free)} free on the data folder's disk. Runs need at least ${formatBytes(REFUSE_RUN_BELOW_BYTES)}; below ${formatBytes(WARN_BELOW_BYTES)} you get this warning.`,
+          desktopBody: `${formatBytes(d.free)} free on the data folder's disk.`,
+        });
+      });
+    };
+    if (currentRoot) afterOpen(currentRoot);
+    app.on('will-quit', () => clearTimeout(retentionTimer));
     registerIpc(devOrigin, {
       dataFolder: new DataFolderGate(dataFolder, pickFolder, openIndex), index, secrets, projectQueue, editor, approvals, runtime,
       startRuntimeInstall: () => jobs.submit(RUNTIME_INSTALL_JOB, null, {}),
       notifications,
       docs: new DocumentIntake(currentStore, pickFile),
+      diskStatus: () => (currentRoot ? diskStatus(currentRoot) : Promise.resolve({ free: null, level: 'ok' as const })),
     });
     let quitting = false;
     app.on('before-quit', (e) => {
