@@ -8,6 +8,22 @@ const slug = z.string().regex(/^[a-z0-9-]{1,40}$/);
 /** app.yaml as a plain object; its shape is checked by the data-file schema in the main process. */
 const appObject = z.record(z.string(), z.unknown());
 const problem = z.object({ path: z.string(), message: z.string() });
+const docType = z.enum(['prd', 'frs', 'test-case-sheet', 'bug-sheet']);
+const manifestEntry = z.object({
+  id: z.string(),
+  title: z.string(),
+  module: z.string().optional(),
+  version: z.string().optional(),
+  date: z.string(),
+  status: z.enum(['current', 'superseded']),
+  supersedes: z.string().optional(),
+  files: z.array(z.string()),
+  hash: z.string(),
+  uploadedBy: z.string(),
+  uploadedAt: z.string(),
+});
+export type ManifestEntryDto = z.infer<typeof manifestEntry>;
+export type DocTypeDto = z.infer<typeof docType>;
 const qaIdentity = z.object({ name: z.string().trim().min(1).max(200), code: z.string().regex(/^[A-Za-z0-9]{2,8}$/) }).strict();
 const candidateCheck = z.union([
   z.object({ ok: z.literal(true), state: z.enum(['missing', 'empty', 'existing']) }),
@@ -51,20 +67,34 @@ export const ipcSchemas = {
     }),
   },
   'runtime.install': { request: empty, response: z.object({ jobId: z.string() }) },
-  /** Opens the system file dialog in the main process; the request names no path. The manifest entry is F1-02. */
+  /** Opens the system file dialog in the main process (the request names no path), stores the file and records it in the manifest (F1-02). */
   'docs.pickAndUpload': {
     request: z
       .object({
-        slug: z.string().regex(/^[a-z0-9-]{1,40}$/),
-        docType: z.enum(['prd', 'frs', 'test-case-sheet', 'bug-sheet']),
-        folder: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
+        slug,
+        docType,
+        title: z.string().max(200).optional(),
+        module: z.string().max(200).optional(),
+        version: z.string().max(200).optional(),
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        makeCurrent: z.boolean(),
       })
       .strict(),
     response: z.union([
       z.object({ cancelled: z.literal(true) }),
-      z.object({ cancelled: z.literal(false), file: z.object({ relPath: z.string(), name: z.string(), size: z.number().int(), sha256: z.string() }) }),
+      z.object({ cancelled: z.literal(false), entry: manifestEntry, superseded: z.array(z.string()) }),
       z.object({ cancelled: z.literal(false), error: z.string() }),
     ]),
+  },
+  /** Manifests of the four document types; a damaged manifest is reported, not hidden. */
+  'docs.list': {
+    request: z.object({ slug }).strict(),
+    response: z.record(docType, z.object({ entries: z.array(manifestEntry), error: z.string().nullable() })),
+  },
+  /** Makes a recorded document the current one of its module; the other current one(s) of that module become superseded. */
+  'docs.setCurrent': {
+    request: z.object({ slug, docType, id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/) }).strict(),
+    response: z.union([z.object({ ok: z.literal(true), superseded: z.array(z.string()) }), z.object({ ok: z.literal(false), error: z.string() })]),
   },
   /** Projects (F1-01a): every project incl. archived ones, unusable project folders, and the remembered selection. */
   'project.list': {

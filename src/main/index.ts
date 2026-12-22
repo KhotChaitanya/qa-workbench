@@ -238,7 +238,7 @@ if (!app.requestSingleInstanceLock()) {
       dataFolder: new DataFolderGate(dataFolder, pickFolder, openIndex), index, secrets, projectQueue, editor, approvals, runtime,
       startRuntimeInstall: () => jobs.submit(RUNTIME_INSTALL_JOB, null, {}),
       notifications,
-      docs: new DocumentIntake(currentStore, pickFile),
+      docs: new DocumentIntake(currentStore, pickFile, projectQueue, reindex),
       diskStatus: () => (currentRoot ? diskStatus(currentRoot) : Promise.resolve({ free: null, level: 'ok' as const })),
       projects: new ProjectService(currentStore, projectQueue, { get: () => dataFolder.selectedProject(), set: (s) => dataFolder.setSelectedProject(s) }, reindex),
     });

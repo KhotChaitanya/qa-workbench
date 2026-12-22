@@ -60,9 +60,18 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
   // The file comes from the system dialog in the main process; the request names no path (C-12c).
   handle('docs.pickAndUpload', devOrigin, async (req) => {
     try {
-      return await services.docs.pickAndCopy(req);
+      return await services.docs.pickAndUpload(req);
     } catch (e) {
       if (e instanceof IntakeError) return { cancelled: false as const, error: e.message };
+      throw e;
+    }
+  });
+  handle('docs.list', devOrigin, (req) => services.docs.list(req.slug));
+  handle('docs.setCurrent', devOrigin, async (req) => {
+    try {
+      return { ok: true as const, ...(await services.docs.setCurrent(req.slug, req.docType, req.id)) };
+    } catch (e) {
+      if (e instanceof IntakeError) return { ok: false as const, error: e.message };
       throw e;
     }
   });
