@@ -47,6 +47,30 @@ export const ipcSchemas = {
     }),
   },
   'runtime.install': { request: empty, response: z.object({ jobId: z.string() }) },
+  'notifications.list': {
+    request: empty,
+    response: z.object({
+      unread: z.number().int(),
+      items: z.array(
+        z.object({
+          id: z.string(),
+          kind: z.enum(['input-needed', 'job-failed', 'job-finished', 'approval-pending', 'problem']),
+          title: z.string(),
+          body: z.string(),
+          project: z.string().nullable(),
+          jobId: z.string().nullable(),
+          createdAt: z.string(),
+          read: z.boolean(),
+          resolved: z.boolean(),
+        }),
+      ),
+    }),
+  },
+  /** Marks these entries read; all of them when ids is omitted. */
+  'notifications.markRead': {
+    request: z.object({ ids: z.array(z.uuid()).max(500).optional() }).strict(),
+    response: z.object({ unread: z.number().int() }),
+  },
   'index.status': {
     request: empty,
     response: z.object({

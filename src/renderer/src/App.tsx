@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AsciiField } from './AsciiField';
 import { invoke } from './api';
+import { NotificationBell } from './NotificationBell';
 import { DataFolderSetup, DataFolderWarnings, ReadOnlyBanner } from './DataFolderSetup';
 import type { DataFolderStatusDto, IpcResponse } from '../../shared/ipc';
 
@@ -70,16 +71,19 @@ export function App() {
   return (
     <div className="shell">
       <AsciiField className="app-field main" intensity={0.6} />
-      <nav className="tabs" aria-label="Main">
-        <span className="brand" aria-hidden="true">
-          <span className="brand-mark" /> QA Workbench
-        </span>
-        {TABS.map((t) => (
-          <button key={t} className={t === tab ? 'tab active' : 'tab'} onClick={() => setTab(t)} aria-current={t === tab ? 'page' : undefined}>
-            {t}
-          </button>
-        ))}
-      </nav>
+      <header className="topbar">
+        <nav className="tabs" aria-label="Main">
+          <span className="brand" aria-hidden="true">
+            <span className="brand-mark" /> QA Workbench
+          </span>
+          {TABS.map((t) => (
+            <button key={t} className={t === tab ? 'tab active' : 'tab'} onClick={() => setTab(t)} aria-current={t === tab ? 'page' : undefined}>
+              {t}
+            </button>
+          ))}
+        </nav>
+        <NotificationBell />
+      </header>
       <main className="content">
         {alert}
         <ReadOnlyBanner readOnly={folder.readOnly} />

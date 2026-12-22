@@ -7,6 +7,7 @@ import type { ApprovalService } from './core/approvals/approvalService';
 import type { EditorSaves, ProjectQueue } from './core/approvals/projectQueue';
 import type { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import type { IndexService } from './core/index/indexService';
+import type { NotificationService } from './core/notifications/notificationService';
 import type { RuntimeManager } from './core/runtime/runtimeManager';
 import type { SecretStore } from './core/secrets/secretStore';
 import { isTrustedRendererUrl } from './security/policy';
@@ -33,6 +34,7 @@ export interface Services {
   runtime: RuntimeManager;
   /** Submits the runtime.install job (C-10b); returns its job id. */
   startRuntimeInstall: () => string;
+  notifications: NotificationService;
 }
 
 export function registerIpc(devOrigin: string | undefined, services: Services): void {
@@ -48,6 +50,8 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
   handle('dataFolder.initialize', devOrigin, (req) => services.dataFolder.initialize(req.dataRoot, req.qaIdentity));
   handle('runtime.status', devOrigin, () => services.runtime.status());
   handle('runtime.install', devOrigin, () => ({ jobId: services.startRuntimeInstall() }));
+  handle('notifications.list', devOrigin, () => ({ unread: services.notifications.unread(), items: services.notifications.list() }));
+  handle('notifications.markRead', devOrigin, (req) => ({ unread: services.notifications.markRead(req.ids) }));
   handle('index.status', devOrigin, async () => {
     const s = services.index.status;
     const stats = s.state === 'not-open' ? null : await services.index.request({ op: 'stats' }).catch(() => null);

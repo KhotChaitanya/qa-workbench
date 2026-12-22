@@ -1,5 +1,5 @@
 // Main process entry (design §3.6 Electron baseline).
-import { app, BrowserWindow, session, utilityProcess } from 'electron';
+import { app, BrowserWindow, Notification, session, utilityProcess } from 'electron';
 import path from 'node:path';
 import { handleAppProtocol, registerAppScheme } from './appProtocol';
 import { ApprovalService } from './core/approvals/approvalService';
@@ -9,6 +9,7 @@ import { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IndexService, type WorkerPort } from './core/index/indexService';
 import { GuardService, type GuardWorkerPort } from './core/guard/guardService';
 import { JobRunner } from './core/jobs/jobRunner';
+import { NotificationService, notifyJobs, type DesktopSink } from './core/notifications/notificationService';
 import { RUNTIME_INSTALL_JOB, runtimeInstallJob } from './core/runtime/installJob';
 import { RuntimeManager } from './core/runtime/runtimeManager';
 import { JobLogFiles } from './core/jobs/jobLogFile';
@@ -30,6 +31,8 @@ if (app.isPackaged && hasDebuggerSwitch((name) => app.commandLine.hasSwitch(name
 }
 
 registerAppScheme();
+// Windows shows toasts only for an app with an AppUserModelID; it must match the installer's (appId).
+if (process.platform === 'win32') app.setAppUserModelId('app.qaworkbench.desktop');
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -52,6 +55,38 @@ function createWindow(): void {
   mainWindow.on('closed', () => (mainWindow = null));
   void mainWindow.loadURL(devUrl ?? `${APP_ORIGIN}/index.html`);
 }
+
+function showMainWindow(): void {
+  if (!mainWindow) return createWindow();
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+// Desktop notifications from the main process (no renderer permission involved). Shown notifications
+// are kept referenced until clicked or closed, or their click handler can be garbage-collected.
+function electronDesktop(): DesktopSink {
+  const live = new Set<Notification>();
+  return {
+    isSupported: () => Notification.isSupported(),
+    isAppFocused: () => BrowserWindow.getFocusedWindow() !== null,
+    show: (n, onClick) => {
+      const note = new Notification({ title: n.title, body: n.body, silent: false });
+      live.add(note);
+      const drop = () => live.delete(note);
+      note.on('click', () => {
+        drop();
+        onClick();
+      });
+      note.on('close', drop);
+      note.on('failed', drop);
+      note.show();
+    },
+  };
+}
+
+// Readable names for job types in notifications; features add theirs as they register jobs.
+const JOB_LABELS: Record<string, string> = { [RUNTIME_INSTALL_JOB]: 'Test runtime install' };
 
 function spawnIndexWorker(): WorkerPort {
   const child = utilityProcess.fork(path.join(__dirname, 'indexWorker.js'), [], { serviceName: 'QA Workbench Index' });
@@ -137,8 +172,13 @@ if (!app.requestSingleInstanceLock()) {
 
     // Production guard (C-09). The worker starts with the first scope. If it dies, the scope's owner is
     // told and must stop (C-10 stops the run); browsers already fail closed without it (S-06 f).
+    // Notification centre (C-11): in-app list plus desktop banners when the window is not focused.
+    const notifications = new NotificationService({ desktop: electronDesktop(), onActivate: () => showMainWindow() });
     const guard = new GuardService(spawnGuardWorker, {
-      onUnavailable: (scope, reason) => console.error(`production guard lost for ${scope}: ${reason}`),
+      onUnavailable: (scope, reason) => {
+        console.error(`production guard lost for ${scope}: ${reason}`);
+        notifications.add({ kind: 'problem', title: 'Production guard stopped', body: `The guard for ${scope} stopped (${reason}). Its test traffic is blocked.` });
+      },
     });
     app.on('will-quit', () => guard.dispose());
 
@@ -156,9 +196,11 @@ if (!app.requestSingleInstanceLock()) {
       logSink: (job, line) => void jobLogs.append(job.type, job.id, line),
     });
     jobs.register(RUNTIME_INSTALL_JOB, runtimeInstallJob(runtime)); // C-10b
+    notifyJobs(jobs, notifications, { label: (t) => JOB_LABELS[t] ?? t });
     registerIpc(devOrigin, {
       dataFolder: new DataFolderGate(dataFolder, pickFolder, openIndex), index, secrets, projectQueue, editor, approvals, runtime,
       startRuntimeInstall: () => jobs.submit(RUNTIME_INSTALL_JOB, null, {}),
+      notifications,
     });
     let quitting = false;
     app.on('before-quit', (e) => {
