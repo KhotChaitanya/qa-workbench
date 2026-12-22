@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { AsciiField } from './AsciiField';
 import { invoke } from './api';
 import type { DataFolderStatusDto, IpcResponse } from '../../shared/ipc';
 
@@ -42,40 +43,83 @@ export function DataFolderSetup({ status, onDone }: { status: DataFolderStatusDt
     }
   }
 
+  const codeValid = /^[A-Za-z0-9]{2,8}$/.test(code);
+
   return (
-    <form className="setup" onSubmit={submit} aria-labelledby="setup-title">
-      <h1 id="setup-title">Set up your data folder</h1>
-      <p className="muted">QA Workbench keeps your apps, test cases, scripts and run results in one folder on this computer.</p>
-      {status.error && <p className="error" role="alert">{status.error}</p>}
+    <div className="setup-screen">
+      <div className="setup-glow" aria-hidden="true" />
+      <form className="setup-card" onSubmit={submit} aria-labelledby="setup-title">
+        <div className="setup-card-art" aria-hidden="true">
+          <AsciiField className="setup-card-field" />
+        </div>
+        <div className="setup-body">
+          <p className="eyebrow">
+            <span className="pulse" aria-hidden="true" /> QA Workbench · first run
+          </p>
+          <h1 id="setup-title">Set up your data folder</h1>
+          <p className="lede">Your apps, test cases, scripts and run results live in one folder on this computer. Pick where it goes and tell us who you are.</p>
+          {status.error && <p className="error" role="alert">{status.error}</p>}
 
-      <label className="field">
-        <span>Data folder</span>
-        <span className="folder-row">
-          <code data-testid="setup-folder">{folder}</code>
-          <button type="button" onClick={choose}>Choose…</button>
-        </span>
-      </label>
-      {blocked && <p className="error" role="alert">{blocked}</p>}
-      {existing && <p className="muted">This folder already holds QA Workbench data; it will be used as it is.</p>}
+          <div className="field">
+            <span className="label">
+              <span className="step">01</span> Data folder
+            </span>
+            <span className="folder-row">
+              <code data-testid="setup-folder" title={folder}>
+                {folder}
+              </code>
+              <button type="button" className="ghost" onClick={choose}>
+                Choose…
+              </button>
+            </span>
+          </div>
+          {blocked && <p className="error" role="alert">{blocked}</p>}
+          {existing && <p className="note ok">This folder already holds QA Workbench data. It will be used as it is.</p>}
 
-      {!existing && (
-        <>
-          <label className="field">
-            <span>Your name</span>
-            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} autoFocus />
-          </label>
-          <label className="field">
-            <span>Short code (2–8 letters or digits, used to tag your test data)</span>
-            <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={8} pattern="[A-Za-z0-9]{2,8}" />
-          </label>
-        </>
-      )}
+          {!existing && (
+            <>
+              <label className="field">
+                <span className="label">
+                  <span className="step">02</span> Your name
+                </span>
+                <input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} autoFocus placeholder="Chaitanya Khot" />
+              </label>
+              <label className="field">
+                <span className="label">
+                  <span className="step">03</span> Short code
+                  <span className="hint">2–8 letters or digits · tags your test data</span>
+                </span>
+                <span className="code-row">
+                  <input
+                    className="mono"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.toUpperCase())}
+                    maxLength={8}
+                    pattern="[A-Za-z0-9]{2,8}"
+                    placeholder="CK01"
+                    aria-invalid={code.length > 0 && !codeValid}
+                  />
+                  <span className={code.length === 0 ? 'code-state' : codeValid ? 'code-state ok' : 'code-state bad'} aria-hidden="true">
+                    {code.length === 0 ? '' : codeValid ? '✓' : '×'}
+                  </span>
+                </span>
+              </label>
+            </>
+          )}
 
-      {error && <p className="error" role="alert">{error}</p>}
-      <button type="submit" className="primary" disabled={busy || !!blocked || !identityOk}>
-        {existing ? 'Use this folder' : 'Create data folder'}
-      </button>
-    </form>
+          {error && <p className="error" role="alert">{error}</p>}
+          <div className="actions">
+            <button type="submit" className="primary" disabled={busy || !!blocked || !identityOk}>
+              {busy ? 'Setting up…' : existing ? 'Use this folder' : 'Create data folder'}
+              <span className="arrow" aria-hidden="true">
+                →
+              </span>
+            </button>
+            <span className="fineprint">Tip: keep it outside Google Drive, OneDrive or iCloud.</span>
+          </div>
+        </div>
+      </form>
+    </div>
   );
 }
 

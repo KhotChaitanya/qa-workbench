@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AsciiField } from './AsciiField';
 import { invoke } from './api';
 import { DataFolderSetup, DataFolderWarnings, ReadOnlyBanner } from './DataFolderSetup';
 import type { DataFolderStatusDto, IpcResponse } from '../../shared/ipc';
@@ -9,13 +10,11 @@ type Tab = (typeof TABS)[number];
 
 export function App() {
   const [tab, setTab] = useState<Tab>('Config');
-  const [info, setInfo] = useState<IpcResponse<'app.info'> | null>(null);
   const [folder, setFolder] = useState<DataFolderStatusDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [index, setIndex] = useState<IpcResponse<'index.status'> | null>(null);
 
   useEffect(() => {
-    invoke('app.info', {}).then(setInfo, (e: unknown) => setError(String(e)));
     invoke('dataFolder.status', {}).then(setFolder, (e: unknown) => setError(String(e)));
   }, []);
 
@@ -48,27 +47,33 @@ export function App() {
     };
   }, [ready]);
 
-  const footer = (
-    <footer className="status" data-testid="status">
-      {error ? `IPC error: ${error}` : info ? `QA Workbench ${info.version} · Electron ${info.electron} · SQLite ${info.sqlite} · ${info.platform}${info.packaged ? '' : ' · dev'}` : 'Loading…'}
-      {index && <span data-testid="index">{indexText(index)}</span>}
-      {folder?.qaIdentity && <span data-testid="identity">{` · ${folder.qaIdentity.name} (${folder.qaIdentity.code}) · ${folder.dataRoot}`}</span>}
-    </footer>
+  // No status footer (user request): only problems are shown, as an alert.
+  const problem = error ? `Something went wrong talking to the app: ${error}` : index?.state === 'error' ? `Index error: ${index.error ?? 'unknown'}` : null;
+  const alert = problem && (
+    <div className="readonly app-alert" role="alert" data-testid="app-alert">
+      {problem}
+    </div>
   );
 
   if (!folder || !folder.initialized) {
     return (
-      <div className="shell">
-        <div />
-        <main className="content">{folder ? <DataFolderSetup status={folder} onDone={setFolder} /> : <p className="muted">Loading…</p>}</main>
-        {footer}
+      <div className="shell setup-shell">
+        <AsciiField className="app-field setup" />
+        <main className="setup-main">
+          {alert}
+          {folder ? <DataFolderSetup status={folder} onDone={setFolder} /> : <p className="muted loading">Loading…</p>}
+        </main>
       </div>
     );
   }
 
   return (
     <div className="shell">
+      <AsciiField className="app-field main" intensity={0.6} />
       <nav className="tabs" aria-label="Main">
+        <span className="brand" aria-hidden="true">
+          <span className="brand-mark" /> QA Workbench
+        </span>
         {TABS.map((t) => (
           <button key={t} className={t === tab ? 'tab active' : 'tab'} onClick={() => setTab(t)} aria-current={t === tab ? 'page' : undefined}>
             {t}
@@ -76,20 +81,12 @@ export function App() {
         ))}
       </nav>
       <main className="content">
+        {alert}
         <ReadOnlyBanner readOnly={folder.readOnly} />
         <DataFolderWarnings warnings={folder.warnings} />
-        <h1>{tab}</h1>
+        <h1 className="page-title">{tab}</h1>
         <p className="muted">Not built yet.</p>
       </main>
-      {footer}
     </div>
   );
-}
-
-function indexText(i: IpcResponse<'index.status'>): string {
-  if (i.state === 'error') return ` · Index error: ${i.error ?? 'unknown'}`;
-  if (i.state !== 'ready' || !i.stats) return ' · Indexing…';
-  const problems = i.stats.problems ? ` · ${i.stats.problems} file problem${i.stats.problems === 1 ? '' : 's'}` : '';
-  const n = (k: number, word: string) => `${k} ${word}${k === 1 ? '' : 's'}`;
-  return ` · ${n(i.stats.projects, 'app')} · ${n(i.stats.testCases, 'test case')} · ${n(i.stats.runs, 'run')}${problems}`;
 }
