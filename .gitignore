@@ -35,3 +35,6 @@ Thumbs.db
 CLAUDE.md
 CLAUDE.local.md
 .claude/
+
+# Diagram sources and render receipts (README images are exported to .github/readme/)
+.archify/

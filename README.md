@@ -1,105 +1,249 @@
-# QA Workbench
+<div align="center">
 
-A desktop app (macOS and Windows) for a small QA team. It helps write test cases and Playwright / Appium scripts for **staging** apps, runs them behind a guard that blocks production hosts, collects evidence and drafts Jira bugs.
+# 🧪 QA Workbench
 
-> Status: early development (v0.1.0). The core services are in place; most feature screens are not built yet. See [What works today](#what-works-today).
+### Write tests with AI. Run them safely on staging. Report bugs in minutes.
 
-## What it does
+A desktop app for small QA teams: **Claude Code** drafts the test cases and Playwright / Appium scripts, a person approves them, and every run goes through a **production guard** that only lets traffic reach staging.
 
-| Area | What the user gets |
-|---|---|
-| Config | Projects (apps under test), staging URLs, blocked production domains and packages, test accounts |
-| Knowledge | Uploaded documents, release notes and synced source code the AI can read |
-| Test Design | AI-drafted test cases, reviewed and approved by a person before they are saved |
-| Automation | AI-written Playwright (web) and Appium (Android) scripts, also approved before saving |
-| Run | Runs scripts in a pinned, app-managed test runtime, behind the production guard |
-| Results | Run records with screenshots, traces, logs and guard blocks; Jira bug drafts |
-| Dashboard / Explore | Run history and AI-led exploratory sessions on staging |
+[![Electron 45](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)](https://www.electronjs.org)
+[![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev)
+[![TypeScript 6.0](https://img.shields.io/badge/TypeScript-6.0-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![Node.js 22.12+](https://img.shields.io/badge/Node.js-22.12%2B-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org)
+[![Playwright 1.66](https://img.shields.io/badge/Playwright-1.66-2EAD33?logo=playwright&logoColor=white)](https://playwright.dev)
+![macOS | Windows](https://img.shields.io/badge/macOS%20%7C%20Windows-555555)
+![Status: early development](https://img.shields.io/badge/status-early%20development-f59e0b)
 
-The AI part uses the Claude Code CLI on the user's machine (headless). Every file the AI proposes is staged and needs a person's approval before it is written.
+[**🚀 Get started**](#-get-started) · [🧭 How it works](#-how-it-works) · [🛡️ Safety](#%EF%B8%8F-safety-by-design) · [🗺️ Roadmap](#%EF%B8%8F-roadmap) · [🔧 Developers](#-for-developers)
 
-## Safety model
+</div>
 
-- **Production guard.** Test traffic goes through a local proxy (one per run, on 127.0.0.1). Only hosts on the project's allow list get through; blocked hosts, IP literals and private addresses are refused after DNS resolution. If the guard is down, traffic fails closed.
-- **Locked-down Electron.** Sandboxed renderer, context isolation, no Node in the renderer, strict CSP, a custom `app://` protocol, and fuses set in the build.
-- **Narrow IPC.** The preload exposes one `invoke` function for an allow-listed set of channels. Every request and response is checked with zod in the main process.
-- **Secrets stay in the main process.** The Jira token is encrypted with the OS keychain (`safeStorage`) and never reaches the renderer or logs. Test-account passwords are staging-only by design.
-- **Path containment.** Any path built from user or AI input is checked to stay inside the data folder.
+---
 
-## Tech stack
+## ✨ What it does
 
-Electron 45 · electron-vite 6 (Vite 8) · React 19 · TypeScript 6.0 · zod 4 · ajv 8 · better-sqlite3 · Vitest · ESLint 10 · electron-builder 26
+<table>
+<tr>
+<td width="33%" valign="top">
 
-Test runtime (installed by the app, pinned in `runtime/`): Node 24, @playwright/test 1.66, @playwright/mcp, WebdriverIO 10.
+### 📁 One place per app
+Each app under test is a **project**: staging URLs, allowed hosts, test accounts, documents and release notes.
 
-## Getting started
+</td>
+<td width="33%" valign="top">
 
-**Requirements:** Node.js 22.12 or newer, npm, and macOS or Windows.
+### 🤖 AI-drafted tests
+Claude Code reads your docs and source, then proposes **test cases and scripts**. Nothing is saved until you approve it.
+
+</td>
+<td width="33%" valign="top">
+
+### ✅ You stay in control
+Every AI change is a proposal you **approve or reject**. Approvals are written all-or-nothing, even if the app crashes halfway.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🛡️ Production guard
+Test browsers can only reach **allow-listed staging hosts**. Production gets a `403` and never sees a request.
+
+</td>
+<td valign="top">
+
+### ▶️ Pinned test runtime
+The app installs its own Node, Playwright and browsers, **pinned and checksum-verified**, so every QA runs the same versions.
+
+</td>
+<td valign="top">
+
+### 🐞 Evidence → Jira
+Screenshots, traces and logs for every run, plus a **Jira bug draft** you review before it is filed.
+
+</td>
+</tr>
+</table>
+
+---
+
+## 🧭 How it works
+
+<div align="center">
+<img src=".github/readme/journey.svg" alt="QA Workbench journey: the QA adds a project, Claude Code drafts tests, the QA approves them, the app saves them atomically, scripts run through the production guard to the staging app only, production is blocked, results become evidence and a Jira bug draft." width="100%">
+</div>
+
+1. **Prepare.** Add the app: staging URLs, the hosts tests may reach, documents and test accounts.
+2. **Design + approve.** Claude Code (running headless on your machine) drafts test cases and scripts. You approve or send them back.
+3. **Run on staging.** Scripts run in the app's own pinned runtime. All their traffic goes through the production guard.
+4. **Report.** Results, screenshots and traces are kept per run. A failed test becomes a Jira bug draft.
+
+> [!NOTE]
+> The AI never writes into your project directly. It writes a proposal; the app applies it only after a person approves it.
+
+---
+
+## 🏗️ Architecture
+
+<div align="center">
+<img src=".github/readme/architecture.svg" alt="QA Workbench architecture: the React UI talks to the Electron main process only through a preload bridge and an IPC gate; the main process holds the approval service, FileStore, JobRunner and runtime installer; an index worker and the production guard run as separate utility processes; the guard lets test traffic reach staging and blocks production." width="100%">
+</div>
+
+<details>
+<summary><b>Read the diagram</b></summary>
+
+| Part | Runs in | Job |
+|---|---|---|
+| **React UI** | Sandboxed renderer (`app://`) | Screens only; no Node, no file or network access of its own |
+| **Preload bridge** | Renderer preload | Exposes one function, `invoke()`, for an allow-listed set of channels |
+| **IPC gate** | Main process | Checks the sender's origin and validates every request with zod |
+| **ApprovalService** | Main process | Applies approved AI proposals all-or-nothing through a journal |
+| **FileStore** | Main process | The only reader and writer of the data folder: path containment, schema checks, atomic writes |
+| **JobRunner** | Main process | Background jobs with locks, cancel, input prompts and secret masking |
+| **Runtime installer** | Main process (job) | Installs the pinned test runtime; browser archives are SHA-256 checked |
+| **Index worker** | Utility process | SQLite index of projects, test cases and runs, rebuilt from the data folder |
+| **Production guard** | Utility process | Local proxy per run: host allow list, DNS checks, fail closed |
+
+</details>
+
+---
+
+## 🛡️ Safety by design
+
+| | Rule | How it is enforced |
+|:-:|---|---|
+| 🚧 | **Tests only reach staging** | Every test request goes through the guard. Hosts are canonicalised and matched against the allow list (deny wins). The resolved address is checked again after DNS: loopback, private and link-local addresses are refused unless that host is listed by exact name. If the guard stops, traffic stops. |
+| 🔒 | **The UI cannot touch your machine** | Sandboxed renderer, context isolation, no Node integration, strict CSP, no new windows or navigation, Electron fuses set in the build. |
+| 📨 | **Narrow, checked IPC** | One `invoke()` function, an allow-list of channels, origin check and zod validation in the main process. |
+| 🔑 | **Secrets stay in the main process** | The Jira token is encrypted with the OS keychain (`safeStorage`) and is never sent to the UI or written to logs. Test-account passwords are staging-only by design. |
+| 📂 | **Files stay in the data folder** | Every path built from user or AI input is checked to stay inside it, including symlinks. |
+| ✍️ | **People approve AI output** | Proposals are staged and applied only after approval, with a crash-safe journal. |
+
+---
+
+## 🚀 Get started
+
+### What you need
+
+| | You need | Check |
+|:-:|---|---|
+| 💻 | macOS or Windows | |
+| 🟢 | **Node.js 22.12 or newer** | `node -v` |
+| 📦 | **Git** | `git --version` |
+| 🤖 | **Claude Code**, signed in (for the AI features) | `claude --version` |
+
+### 1️⃣ Clone and install
 
 ```bash
-git clone git@github.com:KhotChaitanya/qa-workbench.git
+git clone https://github.com/KhotChaitanya/qa-workbench.git
 cd qa-workbench
 npm install
-# If Electron did not download its binary:
-node node_modules/electron/install.js
-
-npm run dev        # start the app with hot reload
 ```
 
-On first launch the app asks for a **data folder** (default `~/QA-Workbench`) and your name and short code. Keep the data folder outside Google Drive, OneDrive or iCloud.
+> [!TIP]
+> If the app does not start because Electron is missing, run `node node_modules/electron/install.js` once.
 
-## Scripts
+### 2️⃣ Start the app
+
+```bash
+npm run dev
+```
+
+### 3️⃣ Set up your data folder
+
+On first launch the app asks where to keep your data (default `~/QA-Workbench`), your name and a short code that tags your test data.
+
+> [!WARNING]
+> Keep the data folder **outside** Google Drive, OneDrive or iCloud. Sync tools can lock or half-copy files while the app writes them.
+
+### 4️⃣ Install the test runtime
+
+Before the first run, the app downloads and verifies its own Node packages, Playwright and browsers (the install button arrives with the Run screen). It happens once per version and can be cancelled and resumed.
+
+---
+
+## 🗺️ Roadmap
+
+| Area | Status |
+|---|---|
+| Data folder, file store, schema checks, SQLite index | ✅ Done |
+| Approval flow for AI proposals (crash-safe) | ✅ Done |
+| Background jobs: locks, cancel, prompts, secret masking | ✅ Done |
+| Production guard proxy | ✅ Done |
+| Pinned test runtime with verified downloads | ✅ Done |
+| Notification centre (in-app + desktop) | ✅ Done |
+| Electron hardening pass, retention and disk checks | 🔜 Next |
+| Config, Knowledge, Test Design, Automation, Run screens | 🔜 Planned |
+| Results, Jira bug drafts, Dashboard, Explore | 🔜 Planned |
+| Android (Appium) support | 🔜 Planned |
+
+---
+
+## 🔧 For developers
+
+### Commands
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | Run the app in development mode |
+| `npm run dev` | Run the app with hot reload |
 | `npm run build` | Build main, preload and renderer into `out/` |
 | `npm start` | Run the built app |
 | `npm test` | Unit tests (Vitest) |
 | `npm run typecheck` | TypeScript checks for main and renderer |
 | `npm run lint` | ESLint, zero warnings allowed |
-| `npm run dist:mac` | Build a macOS `.dmg` (fetches the pinned Node first) |
+| `npm run dist:mac` | Build a macOS `.dmg` |
 | `npm run dist:win` | Build a Windows installer (NSIS) |
 
-Before a change is merged, `typecheck`, `test`, `lint` and `build` must all pass.
+> [!IMPORTANT]
+> Before a change is merged, `typecheck`, `test`, `lint` and `build` must all pass.
 
-## Project layout
+### Project layout
 
-```
+```text
 src/
-  main/              Electron main process
-    index.ts         app start-up, windows, services
-    ipc.ts           IPC handlers (origin check + zod parsing)
-    security/        pure security rules (trusted origin, paths, permissions)
-    core/
-      dataFolder/    data folder setup, identity, warnings
-      fileStore.ts   validated reads/writes inside the data folder
-      schemas/       JSON schemas for data files (ajv)
-      index/         SQLite index of projects, test cases and runs
-      approvals/     staged AI output and the approval flow
-      jobs/          background job runner with locks and cancel
-      guard/         production guard proxy (rules, control channel, log)
-      runtime/       pinned test runtime: status and verified install
-      secrets/       encrypted secret store
-  preload/           sandboxed preload, exposes window.qawb.invoke
-  shared/            channel allow-list and IPC schemas
-  renderer/          React UI
-runtime/             pinned test runtime manifest and package lock
-scripts/             build helpers (pinned Node download)
+├── main/                 Electron main process
+│   ├── index.ts          start-up: windows, services, workers
+│   ├── ipc.ts            IPC handlers (origin check + zod)
+│   ├── security/         pure security rules (origins, paths, permissions)
+│   └── core/
+│       ├── dataFolder/   setup, identity, synced-folder warnings
+│       ├── fileStore.ts  validated, contained, atomic file access
+│       ├── schemas/      JSON schemas for data files
+│       ├── index/        SQLite index (utility process)
+│       ├── approvals/    staged AI output and the approval journal
+│       ├── jobs/         job runner, process trees, masking
+│       ├── guard/        production guard proxy
+│       ├── runtime/      pinned test runtime: status and install
+│       ├── notifications/ in-app and desktop notifications
+│       └── secrets/      encrypted secret store
+├── preload/              sandboxed bridge: window.qawb.invoke
+├── shared/               channel allow-list and IPC schemas
+└── renderer/             React UI
+runtime/                  pinned test runtime (manifest + lockfile)
+scripts/                  build helpers
 ```
 
-## What works today
+<details>
+<summary><b>Adding an IPC channel</b></summary>
 
-- Data folder setup with identity, synced-folder warnings and a read-only mode for newer data versions
-- Validated file store, schema-version gate and SQLite index
-- Approval flow for AI-proposed files
-- Background jobs with locks, progress and cancel
-- Production guard proxy with host rules, post-DNS checks, a control channel and a guard log
-- Pinned test runtime with verified downloads, resume and atomic upgrade/rollback
-- Dark UI shell with the setup screen
+1. Add the name to `src/shared/channels.ts`.
+2. Add request and response schemas to `src/shared/ipc.ts`.
+3. Register it with `handle()` in `src/main/ipc.ts`, which does the origin check and validation.
 
-Next: notifications, Electron hardening, retention, then the Config, Knowledge, Test Design, Automation and Run screens, and Android support.
+Never use `ipcMain.on` or expose `ipcRenderer` to the UI.
 
-## License
+</details>
 
-Private project. All rights reserved.
+### Tech stack
+
+Electron 45 · electron-vite 6 (Vite 8) · React 19 · TypeScript 6.0 · zod 4 · ajv 8 · better-sqlite3 · Vitest · ESLint 10 · electron-builder 26
+
+Test runtime: Node 24 · @playwright/test 1.66 · @playwright/mcp · WebdriverIO 10
+
+---
+
+<div align="center">
+
+**Private project. All rights reserved.**
+
+</div>
