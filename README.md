@@ -12,9 +12,16 @@ A desktop app for small QA teams: **Claude Code** drafts the test cases and Play
 [![Node.js 22.12+](https://img.shields.io/badge/Node.js-22.12%2B-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org)
 [![Playwright 1.66](https://img.shields.io/badge/Playwright-1.66-2EAD33?logo=playwright&logoColor=white)](https://playwright.dev)
 ![macOS | Windows](https://img.shields.io/badge/macOS%20%7C%20Windows-555555)
+[![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](LICENSE)
 ![Status: early development](https://img.shields.io/badge/status-early%20development-f59e0b)
 
 [**🚀 Get started**](#-get-started) · [🧭 How it works](#-how-it-works) · [🛡️ Safety](#%EF%B8%8F-safety-by-design) · [🗺️ Roadmap](#%EF%B8%8F-roadmap) · [🔧 Developers](#-for-developers)
+
+<br>
+
+<img src=".github/readme/setup-screen.png" alt="QA Workbench first-run screen: a dark window with a slowly moving, colour-shifting field of block characters behind a card titled 'Set up your data folder', with three numbered steps (data folder, your name, short code) and a 'Create data folder' button." width="100%">
+
+<sub>First-run setup. The background is a live ASCII field whose colours drift through a new palette every few seconds.</sub>
 
 </div>
 
@@ -242,8 +249,23 @@ Test runtime: Node 24 · @playwright/test 1.66 · @playwright/mcp · WebdriverIO
 
 ---
 
+## 🤝 Contributing
+
+Ideas, bug reports and pull requests are welcome.
+
+1. Fork the repo and create a branch: `git checkout -b my-change`
+2. Make your change and run `npm run typecheck && npm test && npm run lint && npm run build`
+3. Open a pull request that explains what changed and why
+
+> [!IMPORTANT]
+> Keep the safety rules intact: no Node in the renderer, no new IPC channel without a schema and an origin check, and no test traffic that bypasses the production guard.
+
+---
+
 <div align="center">
 
-**Private project. All rights reserved.**
+**[MIT](LICENSE) © 2026 Chaitanya Khot**
+
+Made for QA teams who want AI help without risking production.
 
 </div>

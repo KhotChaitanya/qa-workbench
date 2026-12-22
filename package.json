@@ -3,6 +3,8 @@
   "productName": "QA Workbench",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
+  "author": "Chaitanya Khot",
   "description": "Desktop QA workbench: AI-assisted test design and automation against staging apps",
   "main": "./out/main/index.js",
   "engines": {
