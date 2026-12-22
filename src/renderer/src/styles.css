@@ -228,3 +228,19 @@ button.ghost { background: rgba(255, 255, 255, 0.03); }
 .doc-actions .row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
 .doc-actions .row-actions > .muted { flex-basis: 100%; text-align: right; }
 .doc-table td { vertical-align: middle; }
+
+/* Release notes (F1-04) */
+.releases .doc-head h2 { margin: 0; }
+.rel-table th:nth-child(1) { width: 26%; }
+.rel-table th:nth-child(2) { width: 12%; }
+.rel-table th:nth-child(3) { width: 9%; }
+.rel-table th:nth-child(4) { width: 15%; }
+.rel-table th:nth-child(5) { width: 11%; }
+.rel-table .rel-label { font-weight: 500; }
+.block { display: block; margin-top: 2px; }
+.badge.on-staging { color: #86efac; border-color: rgba(134, 239, 172, 0.4); background: rgba(134, 239, 172, 0.07); }
+.badge.incoming { color: var(--accent); border-color: rgba(96, 165, 250, 0.4); }
+.badge.released { color: var(--text-2); }
+.badge.rolled-back { color: var(--danger); border-color: rgba(248, 113, 113, 0.4); }
+.inline-date { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); flex-basis: 100%; justify-content: flex-end; }
+.inline-date input { font: inherit; font-size: 12px; padding: 4px 6px; color: var(--text); background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; }

@@ -221,32 +221,40 @@ export class DocumentIntake {
     return `${base.slice(0, 50)}-${randomBytes(4).toString('hex')}`;
   }
 
-  private async readCapped(picked: string): Promise<Buffer> {
-    let real: string;
-    try {
-      real = await this.fs.realpath(picked);
-    } catch {
-      throw new IntakeError('The chosen file cannot be read.');
+  private readCapped(picked: string): Promise<Buffer> {
+    return readPickedFile(this.fs, picked, this.maxBytes);
+  }
+}
+
+/**
+ * Reads a file picked in the system dialog: a regular file (after symlinks), not empty, at most maxBytes,
+ * read once with that cap (a file that grew after the size check is refused, not truncated).
+ */
+export async function readPickedFile(fs: Pick<typeof nodeFs, 'realpath' | 'stat' | 'open'>, picked: string, maxBytes: number): Promise<Buffer> {
+  let real: string;
+  try {
+    real = await fs.realpath(picked);
+  } catch {
+    throw new IntakeError('The chosen file cannot be read.');
+  }
+  const st = await fs.stat(real);
+  if (!st.isFile()) throw new IntakeError('Choose a file, not a folder or device.');
+  const tooBig = () => new IntakeError(`The file is larger than ${Math.round(maxBytes / 1024 / 1024)} MB.`);
+  if (st.size > maxBytes) throw tooBig();
+  const fh = await fs.open(real, 'r');
+  try {
+    const buf = Buffer.alloc(maxBytes + 1);
+    let len = 0;
+    for (;;) {
+      const { bytesRead } = await fh.read(buf, len, buf.length - len, null);
+      if (bytesRead === 0) break;
+      len += bytesRead;
+      if (len > maxBytes) throw tooBig();
     }
-    const st = await this.fs.stat(real);
-    if (!st.isFile()) throw new IntakeError('Choose a file, not a folder or device.');
-    if (st.size > this.maxBytes) throw new IntakeError(`The file is larger than ${Math.round(this.maxBytes / 1024 / 1024)} MB.`);
-    const fh = await this.fs.open(real, 'r');
-    try {
-      // Read at most maxBytes + 1: a file that grew after stat is refused rather than truncated.
-      const buf = Buffer.alloc(this.maxBytes + 1);
-      let len = 0;
-      for (;;) {
-        const { bytesRead } = await fh.read(buf, len, buf.length - len, null);
-        if (bytesRead === 0) break;
-        len += bytesRead;
-        if (len > this.maxBytes) throw new IntakeError(`The file is larger than ${Math.round(this.maxBytes / 1024 / 1024)} MB.`);
-      }
-      if (len === 0) throw new IntakeError('The file is empty.');
-      return buf.subarray(0, len);
-    } finally {
-      await fh.close();
-    }
+    if (len === 0) throw new IntakeError('The file is empty.');
+    return buf.subarray(0, len);
+  } finally {
+    await fh.close();
   }
 }
 

@@ -21,6 +21,7 @@ import { safeStorageCrypto } from './secretCrypto';
 import { pickFile, pickFolder, registerIpc } from './ipc';
 import { DocumentIntake } from './core/docs/documentIntake';
 import { SheetMapping } from './core/sheets/sheetMapping';
+import { ReleaseNotes } from './core/releases/releaseNotes';
 import { ProjectService } from './core/projects/projectService';
 import { diskStatus, formatBytes, REFUSE_RUN_BELOW_BYTES, WARN_BELOW_BYTES } from './core/retention/diskSpace';
 import { RetentionService } from './core/retention/retention';
@@ -241,6 +242,7 @@ if (!app.requestSingleInstanceLock()) {
       notifications,
       docs: new DocumentIntake(currentStore, pickFile, projectQueue, reindex),
       sheets: new SheetMapping(currentStore, projectQueue, reindex),
+      releases: new ReleaseNotes(currentStore, pickFile, projectQueue, reindex),
       diskStatus: () => (currentRoot ? diskStatus(currentRoot) : Promise.resolve({ free: null, level: 'ok' as const })),
       projects: new ProjectService(currentStore, projectQueue, { get: () => dataFolder.selectedProject(), set: (s) => dataFolder.setSelectedProject(s) }, reindex),
     });

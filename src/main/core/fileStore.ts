@@ -174,6 +174,20 @@ export class FileStore {
     }
   }
 
+  /** Names of the regular files of a folder (symlinks are never listed); [] when it does not exist. */
+  async listFiles(relPath: string): Promise<string[]> {
+    const abs = this.resolve(relPath);
+    try {
+      await this.refuseSymlink(abs, relPath);
+      await this.assertRealInside(abs, relPath);
+      const ents = await this.fs.readdir(abs, { withFileTypes: true });
+      return ents.filter((e) => e.isFile()).map((e) => e.name).sort();
+    } catch (e) {
+      if (code(e) === 'ENOENT') return [];
+      throw e;
+    }
+  }
+
   /** True when something (file, folder or link) exists at the path. */
   async exists(relPath: string): Promise<boolean> {
     try {

@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { invoke } from './api';
 import { DocumentsPanel } from './Documents';
+import { ReleasesPanel } from './Releases';
 import { appFromForm, describeError, emptyForm, formFromApp, LOGIN_TYPES, slugFromName, splitList, type ProjectFormModel } from './projectForm';
 import type { IpcResponse } from '../../shared/ipc';
 
@@ -141,7 +142,8 @@ export function ProjectsPage({ list, onChanged, adding, onAddDone }: { list: Pro
               ))}
             </ProjectRows>
           )}
-          {selected && <DocumentsPanel key={selected.slug} slug={selected.slug} />}
+          {selected && <DocumentsPanel key={`docs-${selected.slug}`} slug={selected.slug} />}
+          {selected && <ReleasesPanel key={`releases-${selected.slug}`} slug={selected.slug} />}
           {archived.length > 0 && (
             <ProjectRows title="Archived" testId="project-archived">
               {archived.map((p) => (

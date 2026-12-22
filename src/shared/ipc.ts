@@ -25,6 +25,22 @@ const manifestEntry = z.object({
 export type ManifestEntryDto = z.infer<typeof manifestEntry>;
 export type DocTypeDto = z.infer<typeof docType>;
 const sheetDocType = z.enum(['test-case-sheet', 'bug-sheet']);
+const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const releaseView = z.object({
+  id: z.string(),
+  folder: z.string(),
+  label: z.string(),
+  stagingDeployedOn: z.string(),
+  buildLabel: z.string().optional(),
+  status: z.enum(['incoming', 'on-staging', 'released', 'rolled-back']),
+  noteType: z.enum(['delta', 'cumulative']),
+  parent: z.string().optional(),
+  jiraFixVersion: z.string().optional(),
+  review: z.enum(['pending', 'approved']),
+  location: z.string(),
+  files: z.array(z.string()),
+});
+export type ReleaseDto = z.infer<typeof releaseView>;
 const docId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
 const qaIdentity = z.object({ name: z.string().trim().min(1).max(200), code: z.string().regex(/^[A-Za-z0-9]{2,8}$/) }).strict();
 const candidateCheck = z.union([
@@ -135,6 +151,39 @@ export const ipcSchemas = {
       })
       .strict(),
     response: z.union([z.object({ ok: z.literal(true), missing: z.array(z.string()) }), z.object({ ok: z.literal(false), error: z.string() })]),
+  },
+  /** Releases of a project, newest staging date first; a damaged manifest is reported (F1-04). */
+  'releases.list': {
+    request: z.object({ slug }).strict(),
+    response: z.object({ releases: z.array(releaseView), error: z.string().nullable() }),
+  },
+  /** Opens the system file dialog in the main process and records a release (FR-03 US-RN-01). */
+  'releases.pickAndAdd': {
+    request: z
+      .object({
+        slug,
+        label: z.string().max(300),
+        stagingDeployedOn: isoDay,
+        buildLabel: z.string().max(300).optional(),
+        status: z.enum(['incoming', 'on-staging', 'released']),
+        noteType: z.enum(['delta', 'cumulative']),
+        parent: docId.optional(),
+        jiraFixVersion: z.string().max(300).optional(),
+        confirmPrevious: z.boolean().optional(),
+      })
+      .strict(),
+    response: z.union([
+      z.object({ cancelled: z.literal(true) }),
+      z.object({ cancelled: z.literal(false), release: releaseView, released: z.array(z.string()) }),
+      z.object({ cancelled: z.literal(false), error: z.string() }),
+    ]),
+  },
+  /** Status change; one release on staging (confirmPrevious releases the other); incoming moves out of _incoming/. */
+  'releases.setStatus': {
+    request: z
+      .object({ slug, id: docId, status: z.enum(['on-staging', 'released', 'rolled-back']), stagingDeployedOn: isoDay.optional(), confirmPrevious: z.boolean().optional() })
+      .strict(),
+    response: z.union([z.object({ ok: z.literal(true), release: releaseView, released: z.array(z.string()) }), z.object({ ok: z.literal(false), error: z.string() })]),
   },
   /** Projects (F1-01a): every project incl. archived ones, unusable project folders, and the remembered selection. */
   'project.list': {

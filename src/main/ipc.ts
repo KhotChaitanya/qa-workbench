@@ -7,6 +7,7 @@ import type { ApprovalService } from './core/approvals/approvalService';
 import type { EditorSaves, ProjectQueue } from './core/approvals/projectQueue';
 import type { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IntakeError, type DocumentIntake } from './core/docs/documentIntake';
+import { ReleaseError, type ReleaseNotes } from './core/releases/releaseNotes';
 import { MappingError, type SheetMapping } from './core/sheets/sheetMapping';
 import type { DiskStatus } from './core/retention/diskSpace';
 import type { ProjectService } from './core/projects/projectService';
@@ -41,6 +42,7 @@ export interface Services {
   notifications: NotificationService;
   docs: DocumentIntake;
   sheets: SheetMapping;
+  releases: ReleaseNotes;
   /** Free space on the data folder's disk (C-13). */
   diskStatus: () => Promise<DiskStatus>;
   projects: ProjectService;
@@ -91,6 +93,24 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
       return { ok: true as const, ...(await services.sheets.save(req.slug, req.docType, req.id, req.tab, req.headerRow, req.columns)) };
     } catch (e) {
       if (e instanceof MappingError) return { ok: false as const, error: e.message };
+      throw e;
+    }
+  });
+  // Release notes (F1-04): the note file comes from the system dialog; the request names no path.
+  handle('releases.list', devOrigin, (req) => services.releases.list(req.slug));
+  handle('releases.pickAndAdd', devOrigin, async (req) => {
+    try {
+      return await services.releases.pickAndAdd(req);
+    } catch (e) {
+      if (e instanceof ReleaseError) return { cancelled: false as const, error: e.message };
+      throw e;
+    }
+  });
+  handle('releases.setStatus', devOrigin, async (req) => {
+    try {
+      return { ok: true as const, ...(await services.releases.setStatus(req)) };
+    } catch (e) {
+      if (e instanceof ReleaseError) return { ok: false as const, error: e.message };
       throw e;
     }
   });
