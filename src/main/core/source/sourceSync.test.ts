@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FileStore } from '../fileStore';
 import { ProjectQueue } from '../approvals/projectQueue';
 import { JobRunner, projectLock } from '../jobs/jobRunner';
-import { checkRepoUrl, gitEnv, gitVersion, parseNameStatus, remoteFailure, SOURCE_SYNC_JOB, SourceSync, unquoteGitPath } from './sourceSync';
+import { checkRepoUrl, compareBaselines, gitEnv, gitVersion, parseNameStatus, remoteFailure, SOURCE_SYNC_JOB, SourceSync, unquoteGitPath, type SourceBaseline } from './sourceSync';
+import { writableFiles } from './readOnly';
 
 const URL = 'https://git.test/demo.git';
 const APP = {
@@ -152,12 +153,14 @@ describe('stops that change nothing (FR-04 edge cases)', () => {
     const s = svc();
     await pull(s);
     await commit({ 'c.txt': 'c' });
+    await fs.chmod(src('src/app.ts'), 0o644); // the files are read-only; editing one means unlocking it first
     await fs.writeFile(src('src/app.ts'), 'local edit');
     await fs.writeFile(src('notes.txt'), 'mine');
     const j = await pull(s);
     expect(j.status).toBe('failed');
     expect(j.error).toMatch(/source\/ has 2 local change\(s\) \(src\/app\.ts, notes\.txt\)\. Nothing was discarded/);
     expect(await fs.readFile(src('src/app.ts'), 'utf8')).toBe('local edit');
+    expect((await fs.stat(src('src/app.ts'))).mode & 0o222).toBe(0); // read-only again after the stop
     await expect(fs.access(src('c.txt'))).rejects.toThrow();
     expect(await s.status('demo')).toMatchObject({ recloneSuggested: true, job: { status: 'failed' } });
     expect((await records()).syncs).toHaveLength(1);
@@ -420,7 +423,7 @@ describe('excluded files: sparse checkout (FR-04 AC3a, F1-05b)', () => {
     await pull(s);
     expect(await saveList(s, ['*.yml', '.claude/', 'CLAUDE.md'])).toEqual({ ok: true, hash: expect.any(String) });
     expect((await s.excludes()).patterns).toEqual(['*.yml']); // fixed entries are not stored
-    expect(await pull(s)).toMatchObject({ status: 'succeeded' });
+    expect((await pull(s)).error).toBeNull();
     expect(await files(src())).toEqual(['.env', '.npmrc', 'Deploy/Prod.PEM', 'README.md', 'app/.env.prod', 'credentials.json', 'id_rsa', 'infra/main.tfvars', 'keys/server.pem', 'secrets.d/x.txt', 'src/app.ts']);
     // An empty list still keeps the agent configuration out.
     await saveList(s, []);
@@ -499,5 +502,108 @@ describe('excluded files: sparse checkout (FR-04 AC3a, F1-05b)', () => {
     expect(k.error).toMatch(/^Git checked out \d file\(s\) that should be excluded: /);
     expect((await files(src())).filter((f) => f.startsWith('.env') || f === 'CLAUDE.md')).toEqual([]);
     expect((await records()).syncs).toHaveLength(1); // not recorded as a pull
+  });
+});
+
+describe('read-only files and the AI-job baseline (FR-04 AC3, F1-05c)', () => {
+  const mode = async (p: string) => (await fs.lstat(p)).mode & 0o777;
+
+  it('after a clone every file is read-only, .git stays writable, links are not followed, git sees no change', async () => {
+    const outside = path.join(tmp, 'outside.txt');
+    await fs.writeFile(outside, 'not ours', { mode: 0o644 });
+    await fs.mkdir(path.join(up, 'bin'), { recursive: true });
+    await fs.writeFile(path.join(up, 'bin/run.sh'), '#!/bin/sh\n', { mode: 0o755 });
+    await fs.symlink(outside, path.join(up, 'link-out'));
+    g(up, 'add', '-A');
+    g(up, 'commit', '-q', '-m', 'exec and link');
+    g(up, 'push', '-q', 'origin', 'develop');
+    expect((await pull(svc())).status).toBe('succeeded');
+    expect(await writableFiles(src())).toEqual([]);
+    expect(await mode(src('src/app.ts'))).toBe(0o444);
+    expect(await mode(src('bin/run.sh'))).toBe(0o555); // execute bit kept
+    expect((await fs.lstat(src('link-out'))).isSymbolicLink()).toBe(true);
+    expect(await mode(outside)).toBe(0o644); // the link's target outside source/ is untouched
+    expect((await mode(src('.git/config'))) & 0o200).toBe(0o200);
+    expect(g(src(), 'status', '--porcelain')).toBe('');
+  });
+
+  it('a pull writes new and changed files, then makes them read-only again', async () => {
+    const s = svc();
+    await pull(s);
+    await commit({ 'src/app.ts': 'export const a = 2;\n', 'src/new.ts': 'n' });
+    expect((await pull(s)).result).toMatchObject({ changeCount: 2 });
+    expect(await fs.readFile(src('src/app.ts'), 'utf8')).toBe('export const a = 2;\n');
+    expect(await writableFiles(src())).toEqual([]);
+    expect(g(src(), 'status', '--porcelain')).toBe('');
+  });
+
+  it('a checkout made before F1-05c (writable files) becomes read-only at the next pull, even when up to date', async () => {
+    await fs.mkdir(path.join(root, 'apps/demo'), { recursive: true });
+    g(path.join(root, 'apps/demo'), 'clone', '-q', '--single-branch', '--branch=develop', URL, 'source');
+    expect(await writableFiles(src())).toEqual(['README.md', 'src/app.ts']);
+    expect((await pull(svc())).result).toMatchObject({ upToDate: true });
+    expect(await writableFiles(src())).toEqual([]);
+  });
+
+  it('a failed pull (remote gone after the files were unlocked) still leaves every file read-only', async () => {
+    const s = svc();
+    await pull(s);
+    await commit({ 'c.txt': 'c' });
+    await fs.rename(bare, `${bare}.moved`);
+    const j = await pull(s);
+    expect(j.status).toBe('failed');
+    expect(await writableFiles(src())).toEqual([]);
+  });
+
+  it('a re-clone replaces a read-only source/ and leaves no old copy', async () => {
+    const s = svc();
+    await pull(s);
+    await commit({ 'c.txt': 'c' });
+    expect((await pull(s, true)).result).toMatchObject({ kind: 'reclone' });
+    expect(await projectEntries()).toEqual(['app.yaml', 'knowledge', 'source']);
+    expect(await writableFiles(src())).toEqual([]);
+  });
+
+  async function baseline(s: SourceSync): Promise<SourceBaseline> {
+    if (!jobs['defs'].has('test.baseline')) jobs.register('test.baseline', { locks: (p) => [projectLock(p ?? '')], writesData: false, run: (ctx) => s.baseline(ctx, 'demo') });
+    const j = await jobs.wait(jobs.submit('test.baseline', 'demo', {}));
+    if (j.status !== 'succeeded') throw new Error(j.error ?? j.status);
+    return j.result as SourceBaseline;
+  }
+
+  it('baseline: unchanged source/ compares equal; edits, new files, ignored files, unlocking and commits are reported', async () => {
+    const s = svc();
+    expect(await baseline(s)).toMatchObject({ present: false, head: null, status: [], writable: [] });
+    await commit({ '.gitignore': '*.log\n' });
+    await pull(s);
+    const indexBefore = await fs.readFile(src('.git/index')); // the pull's final chmod left git's stat cache stale on purpose
+    const before = await baseline(s);
+    expect(before).toMatchObject({ present: true, head: g(up, 'rev-parse', 'HEAD'), status: [], writable: [] });
+    expect(compareBaselines(before, await baseline(s))).toEqual([]);
+
+    await fs.writeFile(src('debug.log'), 'x'); // ignored by the repository's .gitignore: still reported
+    expect(compareBaselines(before, await baseline(s))).toEqual(['source/ files changed: now !! debug.log', 'source/ files are writable: debug.log']);
+    await fs.rm(src('debug.log'));
+    expect(compareBaselines(before, await baseline(s))).toEqual([]);
+
+    await fs.chmod(src('src/app.ts'), 0o644);
+    expect(compareBaselines(before, await baseline(s))).toEqual(['source/ files are writable: src/app.ts']);
+    await fs.writeFile(src('src/app.ts'), 'agent edit');
+    await fs.writeFile(src('new.ts'), 'n');
+    expect(compareBaselines(before, await baseline(s))).toEqual(['source/ files changed: now  M src/app.ts, ?? new.ts', 'source/ files are writable: new.ts, src/app.ts']);
+    expect(await fs.readFile(src('.git/index'))).toEqual(indexBefore); // git status did not rewrite the index
+
+    g(src(), 'commit', '-q', '-am', 'agent commit');
+    const after = await baseline(s);
+    expect(compareBaselines(before, after)[0]).toMatch(/^source\/ HEAD moved from [0-9a-f]{12} to [0-9a-f]{12}$/);
+    await fs.rm(src(), { recursive: true, force: true });
+    expect(compareBaselines(before, await baseline(s))).toContain('source/ was removed');
+  });
+
+  it('baseline refuses a source/ that is not its own checkout', async () => {
+    const s = svc();
+    g(root, 'init', '-q');
+    await fs.mkdir(src(), { recursive: true });
+    await expect(baseline(s)).rejects.toThrow(/source\/ is not a git checkout/);
   });
 });

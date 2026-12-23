@@ -17,8 +17,10 @@
 //   agent configuration (.claude/, CLAUDE.md, CLAUDE.local.md, .mcp.json; always) are never written to
 //   source/. The patterns are applied before every checkout or fast-forward; afterwards the index is checked
 //   against the same patterns, and the change list leaves excluded paths out.
-// - Not here: read-only files (F1-05c).
-import { randomBytes } from 'node:crypto';
+// - Read-only (F1-05c, AC3): after every pull, re-clone and stop, every file in source/ (not .git) is
+//   read-only; only this job makes them writable, for the duration of the update. `baseline()` and
+//   `compareBaselines()` let an AI job prove it left source/ unchanged (design §3.1 end gate 3).
+import { createHash, randomBytes } from 'node:crypto';
 import * as nodeFs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,6 +29,7 @@ import type { ProjectQueue } from '../approvals/projectQueue';
 import { JobError, projectLock, type JobContext, type JobDefinition, type JobInfo, type JobRunner } from '../jobs/jobRunner';
 import { runProcess, TIMEOUTS } from '../jobs/runProcess';
 import type { DataOf } from '../schemas';
+import { removeTree, setTreeReadOnly, writableFiles } from './readOnly';
 import { assertUnchanged, currentHash } from '../approvals/projectQueue';
 import { DEFAULT_EXCLUDES, effectiveExcludes, excludeListProblems, excludeMatcher, FIXED_EXCLUDES, sparseLines } from '../../../shared/sourceExcludes';
 
@@ -167,6 +170,35 @@ interface Exec {
 }
 
 type Change = { status: ChangeStatus; path: string };
+
+/** State of source/ that an AI job must not change (design §3.1 end gate 3). */
+export interface SourceBaseline {
+  present: boolean;
+  head: string | null;
+  /** sha256 of the full `git status --porcelain --ignored` output. */
+  statusHash: string;
+  /** Its first lines, for the message. */
+  status: string[];
+  /** Files that are writable (none after a pull). */
+  writable: string[];
+}
+const KEEP_BASELINE_LINES = 200;
+
+/** What differs between the baseline before an AI job and after it; empty when source/ is unchanged. */
+export function compareBaselines(before: SourceBaseline, after: SourceBaseline): string[] {
+  const out: string[] = [];
+  const few = (l: string[]) => l.slice(0, 5).join(', ') + (l.length > 5 ? ', …' : '');
+  if (before.present !== after.present) out.push(after.present ? 'source/ was created' : 'source/ was removed');
+  if (before.head !== after.head) out.push(`source/ HEAD moved from ${before.head?.slice(0, 12) ?? 'none'} to ${after.head?.slice(0, 12) ?? 'none'}`);
+  if (before.statusHash !== after.statusHash) {
+    const added = after.status.filter((l) => !before.status.includes(l));
+    const gone = before.status.filter((l) => !after.status.includes(l));
+    out.push(`source/ files changed${added.length ? `: now ${few(added)}` : ''}${gone.length ? `${added.length ? '; ' : ': '}no longer ${few(gone)}` : ''}`);
+  }
+  const newlyWritable = after.writable.filter((f) => !before.writable.includes(f));
+  if (newlyWritable.length) out.push(`source/ files are writable: ${few(newlyWritable)}`);
+  return out;
+}
 type Git = (a: string[], cwd: string) => Promise<Exec>;
 type Must = (a: string[], cwd: string, what: string) => Promise<string[]>;
 
@@ -264,27 +296,7 @@ export class SourceSync {
     if (st?.isSymbolicLink()) throw new JobError('source/ is a link; QA Workbench does not follow links. Remove it and pull again.');
     if (st && !st.isDirectory()) throw new JobError('source/ is not a folder. Remove it and pull again.');
 
-    const env = gitEnv(this.o.env ?? process.env, this.o.platform);
-    const git = async (args: string[], cwd: string, quiet = true): Promise<Exec> => {
-      const out: string[] = [];
-      const err: string[] = [];
-      const exit = await runProcess(ctx, this.o.git ?? 'git', [...gitSafety(), ...args], {
-        cwd,
-        env,
-        timeoutMs: TIMEOUTS.gitMs,
-        logLine: (line, stream) => {
-          (stream === 'stdout' ? out : err).push(line);
-          return stream === 'stderr' || !quiet;
-        },
-      });
-      if (ctx.signal.aborted) throw new JobError('Pull cancelled.');
-      return { code: exit.code, out, err };
-    };
-    const must = async (args: string[], cwd: string, what: string): Promise<string[]> => {
-      const r = await git(args, cwd);
-      if (r.code !== 0) throw new JobError(remoteFailure(r.err, src.repoUrl, src.branch) ?? `${what} failed (git exit ${r.code ?? 'none'}): ${r.err.at(-1) ?? ''}`.trim());
-      return r.out;
-    };
+    const { git, must } = this.gitTools(ctx, 'Pull cancelled.', src);
 
     const v = await git(['--version'], projectAbs);
     if (v.code !== 0) throw new JobError('Git is not installed or cannot be started. Install Git, then pull again.');
@@ -335,6 +347,32 @@ export class SourceSync {
     return { kind: result.kind, from: result.from, to: result.to, changeCount: result.changeCount, upToDate };
   }
 
+  /** git with the restricted environment and safety options, run as part of a job (its log, its cancel). */
+  private gitTools(ctx: JobContext<unknown>, cancelled: string, src?: { repoUrl: string; branch: string }): { git: Git; must: Must } {
+    const env = gitEnv(this.o.env ?? process.env, this.o.platform);
+    const git: Git = async (args, cwd) => {
+      const out: string[] = [];
+      const err: string[] = [];
+      const exit = await runProcess(ctx, this.o.git ?? 'git', [...gitSafety(), ...args], {
+        cwd,
+        env,
+        timeoutMs: TIMEOUTS.gitMs,
+        logLine: (line, stream) => {
+          (stream === 'stdout' ? out : err).push(line);
+          return stream === 'stderr';
+        },
+      });
+      if (ctx.signal.aborted) throw new JobError(cancelled);
+      return { code: exit.code, out, err };
+    };
+    const must: Must = async (args, cwd, what) => {
+      const r = await git(args, cwd);
+      if (r.code !== 0) throw new JobError((src && remoteFailure(r.err, src.repoUrl, src.branch)) ?? `${what} failed (git exit ${r.code ?? 'none'}): ${r.err.at(-1) ?? ''}`.trim());
+      return r.out;
+    };
+    return { git, must };
+  }
+
   private async clone(
     git: Git,
     must: Must,
@@ -361,6 +399,7 @@ export class SourceSync {
       if (from) changes = parseNameStatus(await must(['diff', '--name-status', '--no-renames', from, to, '--'], tmpAbs, 'Listing changes'));
       else changes = (await must(['ls-files'], tmpAbs, 'Listing files')).filter(Boolean).map((p) => ({ status: 'added' as const, path: unquoteGitPath(p) }));
       changes = changes.filter((c) => !excluded(c.path));
+      await setTreeReadOnly(tmpAbs, true);
       // Swap: the new checkout replaces source/ only when complete.
       const rel = (n: string) => store.projectPath(slug, n);
       if (replacing) {
@@ -372,13 +411,13 @@ export class SourceSync {
           await store.renameDir(rel(old), rel('source')).catch(() => undefined);
           throw e;
         }
-        await store.removeDir(rel(old)).catch(() => undefined);
+        await removeTree(path.join(projectAbs, old)).catch(() => undefined);
       } else {
         await store.renameDir(rel(tmpName), rel('source'));
       }
       return { kind: (replacing ? 'reclone' : 'clone') as SyncRecord['kind'], from, to, changes, changeCount: changes.length };
     } finally {
-      await nodeFs.rm(tmpAbs, { recursive: true, force: true }).catch(() => undefined);
+      await removeTree(tmpAbs).catch(() => undefined);
     }
   }
 
@@ -388,6 +427,15 @@ export class SourceSync {
     const realDir = await this.fs.realpath(dir);
     const realTop = top.code === 0 ? await this.fs.realpath(top.out[0]?.trim() ?? '').catch(() => '') : '';
     if (top.code !== 0 || realTop !== realDir) throw new SyncStop('source/ is not a git checkout. Re-clone to replace it.');
+    try {
+      return await this.updateCheckout(git, must, dir, src, excludes);
+    } finally {
+      // Whatever happened (success, stop, failure): every file is read-only again (AC3).
+      await setTreeReadOnly(dir, true);
+    }
+  }
+
+  private async updateCheckout(git: Git, must: Must, dir: string, src: { repoUrl: string; branch: string }, excludes: string[]) {
     const url = (await git(['config', '--get', 'remote.origin.url'], dir)).out[0]?.trim() ?? '';
     if (url !== src.repoUrl) throw new SyncStop(`source/ is a checkout of ${url || 'another repository'}, but the project uses ${src.repoUrl}. Re-clone to switch.`);
     const branch = (await git(['symbolic-ref', '--quiet', '--short', 'HEAD'], dir)).out[0]?.trim() ?? '';
@@ -399,6 +447,11 @@ export class SourceSync {
       throw new SyncStop(`source/ has ${dirty.length} local change(s) (${list}${dirty.length > 10 ? ', …' : ''}). Nothing was discarded. Undo them, or Re-clone.`);
     }
     const from = (await must(['rev-parse', 'HEAD'], dir, 'Reading the commit'))[0]?.trim() ?? '';
+    // Only the pull may write in source/: files become writable here and read-only again in update().
+    await setTreeReadOnly(dir, false);
+    // chmod changed every file's ctime; refresh git's stat cache, or sparse-checkout may take an unchanged
+    // file for a local change and leave an excluded file on disk (caught by checkExcluded, seen in tests).
+    await must(['update-index', '-q', '--refresh'], dir, 'Refreshing the index');
     // Applied on every pull: removes files that became excluded (or were checked out before F1-05b),
     // and keeps excluded files of the fast-forward off the disk.
     await must(['sparse-checkout', 'set', '--no-cone', ...sparseLines(excludes)], dir, 'Setting excluded files');
@@ -438,6 +491,32 @@ export class SourceSync {
     }
     const list = leaked.slice(0, 5).map((l) => `${l.path} (${l.pattern})`).join(', ');
     throw new JobError(`Git checked out ${leaked.length} file(s) that should be excluded: ${list}. They were deleted; the pull stopped. Re-clone, or report this.`);
+  }
+
+  /**
+   * Snapshot of source/ for an AI job's pre/post check (FR-04 AC3; called by the job, under the project
+   * lock, so no pull runs in between). Reads only: `--no-optional-locks` keeps git status from writing the index.
+   */
+  async baseline(ctx: JobContext<unknown>, slug: string): Promise<SourceBaseline> {
+    const store = this.store();
+    const abs = store.resolve(store.projectPath(slug, 'source'));
+    const st = await this.fs.lstat(abs).catch(() => null);
+    const empty = createHash('sha256').digest('hex');
+    if (!st) return { present: false, head: null, statusHash: empty, status: [], writable: [] };
+    if (st.isSymbolicLink() || !st.isDirectory()) throw new JobError('source/ is not a folder; pull it again before running AI jobs.');
+    const { git, must } = this.gitTools(ctx, 'Job cancelled.');
+    const top = await git(['rev-parse', '--show-toplevel'], abs);
+    const realTop = top.code === 0 ? await this.fs.realpath(top.out[0]?.trim() ?? '').catch(() => '') : '';
+    if (realTop !== (await this.fs.realpath(abs))) throw new JobError('source/ is not a git checkout; Re-clone it before running AI jobs.');
+    const head = (await must(['rev-parse', '--verify', 'HEAD'], abs, 'Reading source/ HEAD'))[0]?.trim() ?? null;
+    const status = (await must(['--no-optional-locks', 'status', '--porcelain', '--ignored', '--untracked-files=all'], abs, 'Reading source/ status')).filter(Boolean);
+    return {
+      present: true,
+      head,
+      statusHash: createHash('sha256').update(status.join('\n')).digest('hex'),
+      status: status.slice(0, KEEP_BASELINE_LINES),
+      writable: (await writableFiles(abs)).slice(0, KEEP_BASELINE_LINES),
+    };
   }
 
   /** The editable secret-file patterns (workbench.yaml), the agent configuration that is always excluded, and the defaults. */
