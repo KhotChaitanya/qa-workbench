@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { parse } from 'yaml';
 import { SCHEMAS, validateData, type DataKind, type DataOf } from './index';
+import { DEFAULT_EXCLUDES } from '../../../shared/sourceExcludes';
 
 const H = 'a'.repeat(64);
 const T = '2026-12-21T10:00:00Z';
@@ -82,6 +83,18 @@ describe('defaults', () => {
     const r = validateData('workbench', valid.workbench());
     expect(r.ok && r.value.preferences).toEqual({ runMode: 'watch', slowMoMs: 0, otpTimeoutSec: 300, workers: 2, retriesFast: 1, retriesWatch: 0, retentionRuns: 50 });
     expect(r.ok && r.value.blockedDomains).toEqual([]);
+  });
+  it('fills the excluded source files with the defaults (F1-05b), each call its own copy', () => {
+    const a = validateData('workbench', valid.workbench());
+    const b = validateData('workbench', valid.workbench());
+    expect(a.ok && a.value.sourceExcludes).toEqual([...DEFAULT_EXCLUDES]);
+    if (a.ok && b.ok) expect(a.value.sourceExcludes).not.toBe(b.value.sourceExcludes);
+  });
+  it('refuses excluded-file patterns git could read differently', () => {
+    for (const bad of [['!x'], ['a b'], ['**/x'], ['x', 'x'], Array.from({ length: 51 }, (_, i) => `f${i}`)]) {
+      expect(validateData('workbench', { ...valid.workbench(), sourceExcludes: bad }).ok, JSON.stringify(bad).slice(0, 30)).toBe(false);
+    }
+    expect(validateData('workbench', { ...valid.workbench(), sourceExcludes: [] }).ok).toBe(true);
   });
   it('fills web session defaults in app.yaml', () => {
     const r = validateData('app', valid.app());

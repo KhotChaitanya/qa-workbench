@@ -13,7 +13,11 @@
 //   user's own git setup (credential helper or SSH key); a URL with credentials in it is refused (AC2).
 // - Recorded (AC4): app.yaml `source.lastCommit` and `knowledge/source-sync.yaml` (last 20 pulls with the
 //   commits and changed files), the input of the Knowledge impact job (AC6, F3).
-// - Not here: sparse checkout without secret files (F1-05b) and read-only files (F1-05c).
+// - Sparse checkout (F1-05b, AC3a): secret files (workbench.yaml `sourceExcludes`, editable in Settings) and
+//   agent configuration (.claude/, CLAUDE.md, CLAUDE.local.md, .mcp.json; always) are never written to
+//   source/. The patterns are applied before every checkout or fast-forward; afterwards the index is checked
+//   against the same patterns, and the change list leaves excluded paths out.
+// - Not here: read-only files (F1-05c).
 import { randomBytes } from 'node:crypto';
 import * as nodeFs from 'node:fs/promises';
 import os from 'node:os';
@@ -23,10 +27,21 @@ import type { ProjectQueue } from '../approvals/projectQueue';
 import { JobError, projectLock, type JobContext, type JobDefinition, type JobInfo, type JobRunner } from '../jobs/jobRunner';
 import { runProcess, TIMEOUTS } from '../jobs/runProcess';
 import type { DataOf } from '../schemas';
+import { assertUnchanged, currentHash } from '../approvals/projectQueue';
+import { DEFAULT_EXCLUDES, effectiveExcludes, excludeListProblems, excludeMatcher, FIXED_EXCLUDES, sparseLines } from '../../../shared/sourceExcludes';
 
 export const SOURCE_SYNC_JOB = 'source.sync';
 const KEEP_SYNCS = 20;
 const KEEP_CHANGES = 5000;
+const WORKBENCH = 'workbench.yaml';
+/** `sparse-checkout set --no-cone` needs git 2.35. */
+const MIN_GIT: [number, number] = [2, 35];
+
+/** "git version 2.50.1 (Apple Git-155)" -> [2, 50]; null when not recognised. */
+export function gitVersion(line: string): [number, number] | null {
+  const m = /git version (\d+)\.(\d+)/.exec(line);
+  return m ? [Number(m[1]), Number(m[2])] : null;
+}
 
 export type SyncRecord = DataOf<'sourceSync'>['syncs'][number];
 export type ChangeStatus = SyncRecord['changes'][number]['status'];
@@ -151,7 +166,12 @@ interface Exec {
   err: string[];
 }
 
+type Change = { status: ChangeStatus; path: string };
+type Git = (a: string[], cwd: string) => Promise<Exec>;
+type Must = (a: string[], cwd: string, what: string) => Promise<string[]>;
+
 export class SourceSync {
+  private excludesTail: Promise<unknown> = Promise.resolve();
   /** Re-clone suggestion of the last failed pull per project (job id -> message). */
   private readonly stops = new Map<string, { jobId: string; message: string }>();
   private readonly fs: Pick<typeof nodeFs, 'lstat' | 'realpath'>;
@@ -269,16 +289,21 @@ export class SourceSync {
     const v = await git(['--version'], projectAbs);
     if (v.code !== 0) throw new JobError('Git is not installed or cannot be started. Install Git, then pull again.');
     ctx.log(v.out[0] ?? 'git');
+    const ver = gitVersion(v.out[0] ?? '');
+    if (!ver || ver[0] < MIN_GIT[0] || (ver[0] === MIN_GIT[0] && ver[1] < MIN_GIT[1])) {
+      throw new JobError(`Git ${MIN_GIT.join('.')} or newer is needed (found: ${v.out[0]?.trim() || 'unknown'}). Update Git, then pull again.`);
+    }
+    const excludes = effectiveExcludes(await this.editableExcludes(store));
     ctx.progress(0.05);
 
     const reclone = ctx.params.reclone || !st;
     let result: { kind: SyncRecord['kind']; from: string | null; to: string; changes: { status: ChangeStatus; path: string }[]; changeCount: number };
     if (reclone) {
       ctx.log(st ? `Re-cloning ${src.repoUrl} (${src.branch})` : `Cloning ${src.repoUrl} (${src.branch})`);
-      result = await this.clone(git, must, store, slug, projectAbs, !!st, src);
+      result = await this.clone(git, must, store, slug, projectAbs, !!st, src, excludes);
     } else {
       ctx.log(`Pulling ${src.branch} from ${src.repoUrl}`);
-      result = await this.update(git, must, sourceAbs, src);
+      result = await this.update(git, must, sourceAbs, src, excludes);
     }
     ctx.progress(0.9);
 
@@ -311,24 +336,31 @@ export class SourceSync {
   }
 
   private async clone(
-    git: (a: string[], cwd: string) => Promise<Exec>,
-    must: (a: string[], cwd: string, what: string) => Promise<string[]>,
+    git: Git,
+    must: Must,
     store: FileStore,
     slug: string,
     projectAbs: string,
     replacing: boolean,
     src: { repoUrl: string; branch: string; lastCommit?: string },
+    excludes: string[],
   ) {
     const tmpName = `.source-clone-${randomBytes(4).toString('hex')}`;
     const tmpAbs = path.join(projectAbs, tmpName);
     try {
-      await must(['clone', '--no-tags', '--single-branch', `--branch=${src.branch}`, '--', src.repoUrl, tmpName], projectAbs, 'Clone');
+      // No checkout until the exclusions are in place: excluded files are never written, not even briefly.
+      await must(['clone', '--no-checkout', '--no-tags', '--single-branch', `--branch=${src.branch}`, '--', src.repoUrl, tmpName], projectAbs, 'Clone');
+      await must(['sparse-checkout', 'set', '--no-cone', ...sparseLines(excludes)], tmpAbs, 'Setting excluded files');
+      // Fills the work tree from HEAD (the cloned branch) under the sparse rules; no branch name on the command line.
+      await must(['read-tree', '-mu', 'HEAD'], tmpAbs, 'Checkout');
+      const excluded = await this.checkExcluded(git, must, tmpAbs, excludes);
       const to = (await must(['rev-parse', 'HEAD'], tmpAbs, 'Reading the commit'))[0]?.trim() ?? '';
       // A re-clone keeps the comparison with the commit QA Workbench last recorded, if it still exists.
       const from = src.lastCommit && (await git(['cat-file', '-e', `${src.lastCommit}^{commit}`], tmpAbs)).code === 0 ? await this.fullSha(must, tmpAbs, src.lastCommit) : null;
-      let changes: { status: ChangeStatus; path: string }[];
+      let changes: Change[];
       if (from) changes = parseNameStatus(await must(['diff', '--name-status', '--no-renames', from, to, '--'], tmpAbs, 'Listing changes'));
       else changes = (await must(['ls-files'], tmpAbs, 'Listing files')).filter(Boolean).map((p) => ({ status: 'added' as const, path: unquoteGitPath(p) }));
+      changes = changes.filter((c) => !excluded(c.path));
       // Swap: the new checkout replaces source/ only when complete.
       const rel = (n: string) => store.projectPath(slug, n);
       if (replacing) {
@@ -350,7 +382,7 @@ export class SourceSync {
     }
   }
 
-  private async update(git: (a: string[], cwd: string) => Promise<Exec>, must: (a: string[], cwd: string, what: string) => Promise<string[]>, dir: string, src: { repoUrl: string; branch: string }) {
+  private async update(git: Git, must: Must, dir: string, src: { repoUrl: string; branch: string }, excludes: string[]) {
     // source/ must be its own checkout of the configured repository and branch.
     const top = await git(['rev-parse', '--show-toplevel'], dir);
     const realDir = await this.fs.realpath(dir);
@@ -367,6 +399,9 @@ export class SourceSync {
       throw new SyncStop(`source/ has ${dirty.length} local change(s) (${list}${dirty.length > 10 ? ', …' : ''}). Nothing was discarded. Undo them, or Re-clone.`);
     }
     const from = (await must(['rev-parse', 'HEAD'], dir, 'Reading the commit'))[0]?.trim() ?? '';
+    // Applied on every pull: removes files that became excluded (or were checked out before F1-05b),
+    // and keeps excluded files of the fast-forward off the disk.
+    await must(['sparse-checkout', 'set', '--no-cone', ...sparseLines(excludes)], dir, 'Setting excluded files');
     const tracking = `refs/remotes/origin/${src.branch}`;
     await must(['fetch', '--no-tags', 'origin', `+refs/heads/${src.branch}:${tracking}`], dir, 'Fetch');
     const ahead = Number((await must(['rev-list', '--count', `${tracking}..HEAD`], dir, 'Comparing'))[0] ?? '0');
@@ -374,12 +409,69 @@ export class SourceSync {
     if (ahead > 0 && behind > 0) throw new SyncStop(`The history of "${src.branch}" was rewritten (no fast-forward possible). Nothing was changed. Re-clone to start from the remote branch.`);
     if (ahead > 0) throw new SyncStop(`source/ has ${ahead} local commit(s) that are not on "${src.branch}". Nothing was changed. Re-clone to start from the remote branch.`);
     if (behind > 0) await must(['merge', '--ff-only', '--no-edit', tracking], dir, 'Fast-forward');
+    const excluded = await this.checkExcluded(git, must, dir, excludes);
     const to = (await must(['rev-parse', 'HEAD'], dir, 'Reading the commit'))[0]?.trim() ?? '';
-    const changes = from === to ? [] : parseNameStatus(await must(['diff', '--name-status', '--no-renames', from, to, '--'], dir, 'Listing changes'));
+    const changes = from === to ? [] : parseNameStatus(await must(['diff', '--name-status', '--no-renames', from, to, '--'], dir, 'Listing changes')).filter((c) => !excluded(c.path));
     return { kind: 'update' as const, from, to, changes, changeCount: changes.length };
   }
 
-  private async fullSha(must: (a: string[], cwd: string, what: string) => Promise<string[]>, cwd: string, rev: string): Promise<string> {
+  /**
+   * After a checkout: every tracked file the patterns exclude must be skip-worktree (not on disk). If git
+   * wrote one anyway, it is deleted and the pull fails (never expected; the patterns are a subset that git
+   * and excludeMatcher read the same way). Returns the matcher, with git's case rule, for the change list.
+   */
+  private async checkExcluded(git: Git, must: Must, dir: string, excludes: string[]): Promise<(p: string) => string | null> {
+    const ignoreCase = (await git(['config', '--bool', '--get', 'core.ignorecase'], dir)).out[0]?.trim() === 'true';
+    const match = excludeMatcher(excludes, ignoreCase);
+    const leaked: { path: string; pattern: string }[] = [];
+    for (const line of await must(['ls-files', '-t'], dir, 'Checking excluded files')) {
+      if (line.length < 3 || line.startsWith('S ')) continue;
+      const rel = unquoteGitPath(line.slice(2));
+      const pattern = match(rel);
+      if (pattern) leaked.push({ path: rel, pattern });
+    }
+    if (!leaked.length) return match;
+    const root = await this.fs.realpath(dir);
+    for (const l of leaked) {
+      const abs = path.resolve(root, l.path);
+      if (abs.startsWith(root + path.sep)) await nodeFs.rm(abs, { force: true }).catch(() => undefined);
+    }
+    const list = leaked.slice(0, 5).map((l) => `${l.path} (${l.pattern})`).join(', ');
+    throw new JobError(`Git checked out ${leaked.length} file(s) that should be excluded: ${list}. They were deleted; the pull stopped. Re-clone, or report this.`);
+  }
+
+  /** The editable secret-file patterns (workbench.yaml), the agent configuration that is always excluded, and the defaults. */
+  async excludes(): Promise<{ patterns: string[]; fixed: string[]; defaults: string[]; hash: string | null }> {
+    const store = this.store();
+    return { patterns: await this.editableExcludes(store), fixed: [...FIXED_EXCLUDES], defaults: [...DEFAULT_EXCLUDES], hash: await currentHash(store, WORKBENCH) };
+  }
+
+  /** Saves the editable list if workbench.yaml is still what the editor read (`expectedHash`); the next pull applies it. */
+  async saveExcludes(patterns: string[], expectedHash: string | null): Promise<{ ok: true; hash: string | null } | { ok: false; errors: string[] }> {
+    const list = patterns.map((p) => p.trim()).filter((p) => p && !(FIXED_EXCLUDES as readonly string[]).includes(p)).filter((p, i, a) => a.indexOf(p) === i);
+    const errors = excludeListProblems(list);
+    if (errors.length) return { ok: false, errors };
+    const task = this.excludesTail.then(async () => {
+      const store = this.store();
+      await assertUnchanged(store, WORKBENCH, expectedHash);
+      const wb = await store.readData('workbench', WORKBENCH);
+      await store.writeData('workbench', WORKBENCH, { ...wb, sourceExcludes: list });
+      return { ok: true as const, hash: await currentHash(store, WORKBENCH) };
+    });
+    this.excludesTail = task.catch(() => undefined);
+    return task;
+  }
+
+  private async editableExcludes(store: FileStore): Promise<string[]> {
+    try {
+      return [...(await store.readData('workbench', WORKBENCH)).sourceExcludes];
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [...DEFAULT_EXCLUDES];
+      throw new JobError(`${WORKBENCH} cannot be used (${(e as Error).message}); the excluded-file list is unknown, so nothing was pulled.`);
+    }
+  }
+
+  private async fullSha(must: Must, cwd: string, rev: string): Promise<string> {
     return (await must(['rev-parse', '--verify', `${rev}^{commit}`], cwd, 'Reading the commit'))[0]?.trim() ?? rev;
   }
 

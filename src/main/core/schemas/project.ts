@@ -1,5 +1,6 @@
 // workbench.yaml and app.yaml (FRS §22, FR-01, FR-13, FR-15, FR-17; design §3.2, §3.13).
 import { androidPackage, host, httpUrl, role, schemaVersion, shortText, slug } from './common';
+import { DEFAULT_EXCLUDES, EXCLUDE_PATTERN_SOURCE, MAX_EXCLUDE_LENGTH, MAX_EXCLUDES } from '../../../shared/sourceExcludes';
 
 /** userData/config.json: app-private, never synced. Holds where the data folder is (FRS §3.2). */
 export const appConfigSchema = {
@@ -52,6 +53,14 @@ export const workbenchSchema = {
     /** Global production lists (BR-01, FR-15 AC10). */
     blockedDomains: { ...hostList, default: [] },
     blockedPackages: { type: 'array', uniqueItems: true, items: androidPackage, default: [] },
+    /** Secret-file patterns kept out of every project's source/ checkout (FR-04 AC3a, F1-05b); agent configuration is always excluded on top. */
+    sourceExcludes: {
+      type: 'array',
+      maxItems: MAX_EXCLUDES,
+      uniqueItems: true,
+      items: { type: 'string', minLength: 1, maxLength: MAX_EXCLUDE_LENGTH, pattern: EXCLUDE_PATTERN_SOURCE },
+      default: [...DEFAULT_EXCLUDES],
+    },
   },
 } as const;
 

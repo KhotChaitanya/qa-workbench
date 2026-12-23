@@ -225,6 +225,19 @@ export const ipcSchemas = {
     request: z.object({ slug, reclone: z.boolean() }).strict(),
     response: z.union([z.object({ ok: z.literal(true), jobId: z.string() }), z.object({ ok: z.literal(false), error: z.string() })]),
   },
+  /** Files kept out of every source/ checkout (F1-05b, FR-04 AC3a): the editable list, the always-excluded agent configuration, the defaults, and workbench.yaml's hash. */
+  'source.excludes': {
+    request: empty,
+    response: z.object({ patterns: z.array(z.string()), fixed: z.array(z.string()), defaults: z.array(z.string()), hash: z.string().nullable() }),
+  },
+  /** Saves the editable list if workbench.yaml is unchanged since source.excludes; each pattern is checked in the main process. */
+  'source.saveExcludes': {
+    request: z.object({ patterns: z.array(z.string().max(200)).max(200), expectedHash: z.string().nullable() }).strict(),
+    response: z.union([
+      z.object({ ok: z.literal(true), hash: z.string().nullable() }),
+      z.object({ ok: z.literal(false), conflict: z.boolean(), errors: z.array(z.string()) }),
+    ]),
+  },
   /** Projects (F1-01a): every project incl. archived ones, unusable project folders, and the remembered selection. */
   'project.list': {
     request: empty,

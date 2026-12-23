@@ -4,7 +4,7 @@ import Database from 'better-sqlite3';
 import type { Channel } from '../shared/channels';
 import { ipcSchemas, type IpcRequest, type IpcResponse } from '../shared/ipc';
 import type { ApprovalService } from './core/approvals/approvalService';
-import type { EditorSaves, ProjectQueue } from './core/approvals/projectQueue';
+import { ConflictError, type EditorSaves, type ProjectQueue } from './core/approvals/projectQueue';
 import type { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IntakeError, type DocumentIntake } from './core/docs/documentIntake';
 import { SourceError, type SourceSync } from './core/source/sourceSync';
@@ -127,6 +127,16 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
       return { ok: true as const, jobId: await services.source.start(req.slug, req.reclone) };
     } catch (e) {
       if (e instanceof SourceError || e instanceof JobError) return { ok: false as const, error: e.message };
+      throw e;
+    }
+  });
+  handle('source.excludes', devOrigin, () => services.source.excludes());
+  handle('source.saveExcludes', devOrigin, async (req) => {
+    try {
+      const r = await services.source.saveExcludes(req.patterns, req.expectedHash);
+      return r.ok ? r : { ok: false as const, conflict: false, errors: r.errors };
+    } catch (e) {
+      if (e instanceof ConflictError) return { ok: false as const, conflict: true, errors: [e.message] };
       throw e;
     }
   });

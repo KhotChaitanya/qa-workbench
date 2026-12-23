@@ -54,7 +54,7 @@ export function SourcePanel({ slug }: { slug: string }) {
           </button>
         )}
       </div>
-      <p className="muted small-text">A read-only copy of the application's code, used only as knowledge. QA Workbench never commits or pushes.</p>
+      <p className="muted small-text">A read-only copy of the application's code, used only as knowledge. QA Workbench never commits or pushes. Secret files and agent configuration are left out (list in Settings).</p>
       {error && <p className="error" role="alert" data-testid="src-error">{error}</p>}
       {st && !st.configured && (
         <p className="muted small-text" data-testid="src-none">No repository configured. Add the repository URL and branch with <strong>Edit</strong> on the project.</p>

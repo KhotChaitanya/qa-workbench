@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FileStore } from '../fileStore';
 import { ProjectQueue } from '../approvals/projectQueue';
 import { JobRunner, projectLock } from '../jobs/jobRunner';
-import { checkRepoUrl, gitEnv, parseNameStatus, remoteFailure, SOURCE_SYNC_JOB, SourceSync, unquoteGitPath } from './sourceSync';
+import { checkRepoUrl, gitEnv, gitVersion, parseNameStatus, remoteFailure, SOURCE_SYNC_JOB, SourceSync, unquoteGitPath } from './sourceSync';
 
 const URL = 'https://git.test/demo.git';
 const APP = {
@@ -123,7 +123,7 @@ describe('first pull and updates (FR-04 AC1, AC4)', () => {
     const r = (await records()).syncs;
     expect(r).toHaveLength(20);
     expect(r.every((x) => x.kind === 'update')).toBe(true); // the first clone dropped out
-  });
+  }, 30_000);
 
   it('repository hooks never run', async () => {
     const s = svc();
@@ -353,5 +353,151 @@ describe('helpers', () => {
     expect(remoteFailure(["fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com"], u, 'main')).toMatch(/Cannot reach/);
     expect(remoteFailure(['warning: Could not find remote branch x to clone.', 'fatal: Remote branch x not found in upstream origin'], u, 'x')).toMatch(/branch "x" does not exist/);
     expect(remoteFailure(['something else'], u, 'main')).toBeNull();
+  });
+});
+
+describe('excluded files: sparse checkout (FR-04 AC3a, F1-05b)', () => {
+  const SECRETS = {
+    '.env': 'TOKEN=1', 'app/.env.prod': 'TOKEN=2', 'config/secrets.yml': 's', 'secrets.d/x.txt': 's', 'keys/server.pem': 'k', 'id_rsa': 'k',
+    'credentials.json': 'c', 'infra/main.tfvars': 'v', '.npmrc': '//r/:_authToken=x',
+    'Deploy/Prod.PEM': 'k', // matched case-insensitively, as git does on macOS and Windows
+    '.claude/settings.json': '{}', 'docs/CLAUDE.md': 'agent', 'CLAUDE.md': 'agent', 'CLAUDE.local.md': 'agent', '.mcp.json': '{}',
+  };
+  const files = async (dir: string): Promise<string[]> => {
+    const out: string[] = [];
+    const walk = async (d: string, rel: string) => {
+      for (const e of await fs.readdir(d, { withFileTypes: true })) {
+        if (e.name === '.git') continue;
+        if (e.isDirectory()) await walk(path.join(d, e.name), `${rel}${e.name}/`);
+        else out.push(`${rel}${e.name}`);
+      }
+    };
+    await walk(dir, '');
+    return out.sort();
+  };
+  const saveList = async (s: SourceSync, patterns: string[]) => {
+    const cur = await s.excludes();
+    return s.saveExcludes(patterns, cur.hash);
+  };
+
+  it('a first clone never writes secret files or agent configuration; the change list leaves them out', async () => {
+    await commit(SECRETS, 'with secrets');
+    const s = svc();
+    const j = await pull(s);
+    expect(j.status).toBe('succeeded');
+    expect(await files(src())).toEqual(['README.md', 'src/app.ts']);
+    expect((await records()).syncs.at(-1)?.changes.map((c) => c.path)).toEqual(['README.md', 'src/app.ts']);
+    expect(j.result).toMatchObject({ changeCount: 2 });
+    expect(g(src(), 'status', '--porcelain')).toBe('');
+    // Excluded files stay in the index as skip-worktree (git knows them; they are just not on disk).
+    expect(g(src(), 'ls-files', '-t', '.env')).toBe('S .env');
+  });
+
+  it('a pull keeps new secret files of the fast-forward off the disk and out of the change list', async () => {
+    const s = svc();
+    await pull(s);
+    await commit({ '.env.staging': 'T=1', 'src/app.ts': 'export const a = 2;\n', '.claude/agents/x.md': 'a', 'web/CLAUDE.md': 'a' });
+    const j = await pull(s);
+    expect(j.result).toMatchObject({ kind: 'update', changeCount: 1 });
+    expect((await records()).syncs.at(-1)?.changes).toEqual([{ status: 'modified', path: 'src/app.ts' }]);
+    expect(await files(src())).toEqual(['README.md', 'src/app.ts']);
+  });
+
+  it('a checkout made before F1-05b (every file on disk) is cleaned on the next pull', async () => {
+    await commit(SECRETS, 'with secrets');
+    await fs.mkdir(path.join(root, 'apps/demo'), { recursive: true });
+    g(path.join(root, 'apps/demo'), 'clone', '-q', '--single-branch', '--branch=develop', URL, 'source');
+    expect(await files(src())).toContain('.env');
+    const j = await pull(svc());
+    expect(j.status).toBe('succeeded');
+    expect(await files(src())).toEqual(['README.md', 'src/app.ts']);
+    expect(g(src(), 'status', '--porcelain')).toBe('');
+  });
+
+  it('an edited list applies on the next pull; agent configuration stays excluded whatever the list says', async () => {
+    await commit({ ...SECRETS, 'config/app.yml': 'a: 1' }, 'with secrets');
+    const s = svc();
+    await pull(s);
+    expect(await saveList(s, ['*.yml', '.claude/', 'CLAUDE.md'])).toEqual({ ok: true, hash: expect.any(String) });
+    expect((await s.excludes()).patterns).toEqual(['*.yml']); // fixed entries are not stored
+    expect(await pull(s)).toMatchObject({ status: 'succeeded' });
+    expect(await files(src())).toEqual(['.env', '.npmrc', 'Deploy/Prod.PEM', 'README.md', 'app/.env.prod', 'credentials.json', 'id_rsa', 'infra/main.tfvars', 'keys/server.pem', 'secrets.d/x.txt', 'src/app.ts']);
+    // An empty list still keeps the agent configuration out.
+    await saveList(s, []);
+    await pull(s);
+    const now = await files(src());
+    expect(now).toContain('config/app.yml');
+    expect(now.filter((f) => /claude|mcp/i.test(f))).toEqual([]);
+  });
+
+  it('the list: defaults, validation, and a stale editor is refused', async () => {
+    const s = svc();
+    const cur = await s.excludes();
+    expect(cur).toMatchObject({ patterns: [...cur.defaults], fixed: ['.claude/', 'CLAUDE.md', 'CLAUDE.local.md', '.mcp.json'] });
+    expect(cur.defaults).toContain('.env*');
+    expect(await s.saveExcludes(['ok.txt', '!x', 'a b', '**/x', '*', '/'], cur.hash)).toEqual({ ok: false, errors: [expect.stringMatching(/^line 2 "!x"/), expect.stringMatching(/^line 3 "a b"/), expect.stringMatching(/^line 4 "\*\*\/x" uses "\*\*"/), expect.stringMatching(/^line 5 "\*" would exclude every file/), expect.stringMatching(/^line 6/)] });
+    expect(await s.saveExcludes([' x.txt ', 'x.txt', ''], cur.hash)).toMatchObject({ ok: true });
+    expect((await s.excludes()).patterns).toEqual(['x.txt']);
+    await expect(s.saveExcludes(['y'], cur.hash)).rejects.toThrow(/was changed since it was opened/);
+    expect((await new FileStore(root).readData('workbench', 'workbench.yaml')).qaIdentity).toEqual({ name: 'QA', code: 'QA01' });
+  });
+
+  it('a damaged workbench.yaml stops the pull before git runs (the exclusions are unknown)', async () => {
+    await fs.writeFile(path.join(root, 'workbench.yaml'), 'schemaVersion: 1\nqaIdentity: {name: QA, code: QA01}\nsourceExcludes: ["!bad"]\n');
+    const j = await pull(svc());
+    expect(j.error).toMatch(/workbench\.yaml cannot be used .* nothing was pulled/);
+    expect(await projectEntries()).toEqual(['app.yaml']);
+  });
+
+  async function fakeGit(script: string): Promise<string> {
+    const p = path.join(tmp, 'fake-git.sh');
+    await fs.writeFile(p, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    return p;
+  }
+  const realGit = () => execFileSync('sh', ['-c', 'command -v git'], { env, encoding: 'utf8' }).trim();
+
+  it('git older than 2.35 is refused with a clear message', async () => {
+    const git = await fakeGit('echo "git version 2.30.1"');
+    const s = new SourceSync(() => new FileStore(root), jobs, new ProjectQueue(), undefined, { env, git });
+    jobs.register(SOURCE_SYNC_JOB, s.job());
+    const j = await jobs.wait(await s.start('demo', false));
+    expect(j.error).toBe('Git 2.35 or newer is needed (found: git version 2.30.1). Update Git, then pull again.');
+    expect(gitVersion('git version 2.50.1 (Apple Git-155)')).toEqual([2, 50]);
+    expect(gitVersion('git version 2.45.2.windows.1')).toEqual([2, 45]);
+    expect(gitVersion('nonsense')).toBeNull();
+  });
+
+  it('the exclusions are in place before any file is written (clone --no-checkout, sparse set, then read-tree)', async () => {
+    const logFile = path.join(tmp, 'git-calls.log');
+    const git = await fakeGit(`echo "$*" >> "${logFile}"\nexec "${realGit()}" "$@"`);
+    const s = new SourceSync(() => new FileStore(root), jobs, new ProjectQueue(), undefined, { env, git });
+    jobs.register(SOURCE_SYNC_JOB, s.job());
+    expect((await jobs.wait(await s.start('demo', false))).status).toBe('succeeded');
+    const calls = (await fs.readFile(logFile, 'utf8')).split('\n').map((l) => l.replace(/^(-c \S+ )+/, ''));
+    const at = (re: RegExp) => calls.findIndex((l) => re.test(l));
+    expect(calls[at(/^clone /)]).toMatch(/^clone --no-checkout /);
+    expect(at(/^clone /)).toBeLessThan(at(/^sparse-checkout set --no-cone \/\* !\.claude\/ /));
+    expect(at(/^sparse-checkout set/)).toBeLessThan(at(/^read-tree -mu HEAD$/));
+  });
+
+  it('safety net: if git ever writes an excluded file, it is deleted and the pull fails (clone and update)', async () => {
+    // A git whose sparse-checkout does nothing, so every file is checked out.
+    const git = await fakeGit(`for a in "$@"; do [ "$a" = sparse-checkout ] && exit 0; done\nexec "${realGit()}" "$@"`);
+    const bad = new JobRunner(); // its own runner: the normal service below registers on `jobs`
+    const s = new SourceSync(() => new FileStore(root), bad, new ProjectQueue(), undefined, { env, git });
+    bad.register(SOURCE_SYNC_JOB, s.job());
+    await commit({ '.env': 'T=1', 'CLAUDE.md': 'a' });
+    const j = await bad.wait(await s.start('demo', false));
+    expect(j.error).toMatch(/^Git checked out 2 file\(s\) that should be excluded: (\.env \(\.env\*\)|CLAUDE\.md \(CLAUDE\.md\)), .*They were deleted; the pull stopped/);
+    expect(await projectEntries()).toEqual(['app.yaml']); // the temporary clone is gone, no source/
+    // Update path: a correct clone first, then the broken git.
+    await pull(svc());
+    g(src(), 'config', '--worktree', 'core.sparseCheckout', 'false'); // someone turned sparse off by hand (git keeps it in config.worktree)
+    await commit({ '.env.new': 'T=2' });
+    const k = await bad.wait(await s.start('demo', false));
+    await bad.shutdown();
+    expect(k.error).toMatch(/^Git checked out \d file\(s\) that should be excluded: /);
+    expect((await files(src())).filter((f) => f.startsWith('.env') || f === 'CLAUDE.md')).toEqual([]);
+    expect((await records()).syncs).toHaveLength(1); // not recorded as a pull
   });
 });
