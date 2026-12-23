@@ -51,6 +51,10 @@ const valid: Record<DataKind, () => Record<string, unknown>> = {
     guard: { hostsContacted: ['staging.demo.example.com'], blocked: [{ host: 'demo.example.com', testCaseId: 'TC-DEMO-LOGIN-001', kind: 'navigation' }] },
     results: [{ testCaseId: 'TC-DEMO-LOGIN-001', status: 'failed', durationMs: 1200, retries: 1, evidence: ['trace.zip'], triage: 'product-bug' }],
   }),
+  sourceSync: () => ({
+    schemaVersion: 1,
+    syncs: [{ at: T, kind: 'update', repoUrl: 'https://github.com/example/demo.git', branch: 'develop', from: 'a'.repeat(40), to: 'b'.repeat(40), changeCount: 1, changes: [{ status: 'modified', path: 'src/app.ts' }], truncated: false }],
+  }),
 };
 
 function errorsOf(kind: DataKind, data: unknown): string[] {

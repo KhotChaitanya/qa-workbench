@@ -185,6 +185,46 @@ export const ipcSchemas = {
       .strict(),
     response: z.union([z.object({ ok: z.literal(true), release: releaseView, released: z.array(z.string()) }), z.object({ ok: z.literal(false), error: z.string() })]),
   },
+  /** Source repository of a project: settings, last pull (commits, changed files, at most 300 listed) and the latest pull job (F1-05a). */
+  'source.status': {
+    request: z.object({ slug }).strict(),
+    response: z.object({
+      configured: z.object({ repoUrl: z.string(), branch: z.string() }).nullable(),
+      present: z.boolean(),
+      lastCommit: z.string().nullable(),
+      lastSync: z
+        .object({
+          at: z.string(),
+          kind: z.enum(['clone', 'update', 'reclone']),
+          repoUrl: z.string(),
+          branch: z.string(),
+          from: z.string().optional(),
+          to: z.string(),
+          changeCount: z.number().int(),
+          changes: z.array(z.object({ status: z.enum(['added', 'modified', 'deleted', 'type-changed']), path: z.string() })),
+          truncated: z.boolean(),
+        })
+        .nullable(),
+      recordError: z.string().nullable(),
+      job: z
+        .object({
+          id: z.string(),
+          status: z.enum(['queued', 'running', 'waiting-for-user', 'succeeded', 'failed', 'cancelled']),
+          progress: z.number().nullable(),
+          error: z.string().nullable(),
+          startedAt: z.string().nullable(),
+          endedAt: z.string().nullable(),
+          log: z.array(z.string()),
+        })
+        .nullable(),
+      recloneSuggested: z.boolean(),
+    }),
+  },
+  /** Starts a pull job (clone, or fetch + fast-forward); reclone replaces source/ after the QA confirmed (FR-04). */
+  'source.pull': {
+    request: z.object({ slug, reclone: z.boolean() }).strict(),
+    response: z.union([z.object({ ok: z.literal(true), jobId: z.string() }), z.object({ ok: z.literal(false), error: z.string() })]),
+  },
   /** Projects (F1-01a): every project incl. archived ones, unusable project folders, and the remembered selection. */
   'project.list': {
     request: empty,

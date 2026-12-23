@@ -7,8 +7,10 @@ import type { ApprovalService } from './core/approvals/approvalService';
 import type { EditorSaves, ProjectQueue } from './core/approvals/projectQueue';
 import type { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IntakeError, type DocumentIntake } from './core/docs/documentIntake';
+import { SourceError, type SourceSync } from './core/source/sourceSync';
 import { ReleaseError, type ReleaseNotes } from './core/releases/releaseNotes';
 import { MappingError, type SheetMapping } from './core/sheets/sheetMapping';
+import { JobError } from './core/jobs/jobRunner';
 import type { DiskStatus } from './core/retention/diskSpace';
 import type { ProjectService } from './core/projects/projectService';
 import type { IndexService } from './core/index/indexService';
@@ -43,6 +45,7 @@ export interface Services {
   docs: DocumentIntake;
   sheets: SheetMapping;
   releases: ReleaseNotes;
+  source: SourceSync;
   /** Free space on the data folder's disk (C-13). */
   diskStatus: () => Promise<DiskStatus>;
   projects: ProjectService;
@@ -111,6 +114,19 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
       return { ok: true as const, ...(await services.releases.setStatus(req)) };
     } catch (e) {
       if (e instanceof ReleaseError) return { ok: false as const, error: e.message };
+      throw e;
+    }
+  });
+  // Source sync (F1-05a): runs as a job under the project lock; the renderer names no path or URL.
+  handle('source.status', devOrigin, async (req) => {
+    const st = await services.source.status(req.slug);
+    return { ...st, lastSync: st.lastSync ? { ...st.lastSync, changes: st.lastSync.changes.slice(0, 300) } : null };
+  });
+  handle('source.pull', devOrigin, async (req) => {
+    try {
+      return { ok: true as const, jobId: await services.source.start(req.slug, req.reclone) };
+    } catch (e) {
+      if (e instanceof SourceError || e instanceof JobError) return { ok: false as const, error: e.message };
       throw e;
     }
   });

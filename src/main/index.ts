@@ -22,6 +22,7 @@ import { pickFile, pickFolder, registerIpc } from './ipc';
 import { DocumentIntake } from './core/docs/documentIntake';
 import { SheetMapping } from './core/sheets/sheetMapping';
 import { ReleaseNotes } from './core/releases/releaseNotes';
+import { SOURCE_SYNC_JOB, SourceSync } from './core/source/sourceSync';
 import { ProjectService } from './core/projects/projectService';
 import { diskStatus, formatBytes, REFUSE_RUN_BELOW_BYTES, WARN_BELOW_BYTES } from './core/retention/diskSpace';
 import { RetentionService } from './core/retention/retention';
@@ -105,7 +106,7 @@ function electronDesktop(): DesktopSink {
 }
 
 // Readable names for job types in notifications; features add theirs as they register jobs.
-const JOB_LABELS: Record<string, string> = { [RUNTIME_INSTALL_JOB]: 'Test runtime install', [RETENTION_JOB]: 'Evidence clean-up' };
+const JOB_LABELS: Record<string, string> = { [RUNTIME_INSTALL_JOB]: 'Test runtime install', [RETENTION_JOB]: 'Evidence clean-up', [SOURCE_SYNC_JOB]: 'Source pull' };
 
 function spawnIndexWorker(): WorkerPort {
   const child = utilityProcess.fork(path.join(__dirname, 'indexWorker.js'), [], { serviceName: 'QA Workbench Index' });
@@ -215,6 +216,9 @@ if (!app.requestSingleInstanceLock()) {
     const retention = new RetentionService(currentStore);
     const keepRuns = async (): Promise<number> => (await currentStore().readData('workbench', 'workbench.yaml')).preferences.retentionRuns;
     jobs.register(RETENTION_JOB, retentionJob(retention, keepRuns));
+    // Source sync (F1-05a): takes the project lock shared with AI jobs.
+    const sourceSync = new SourceSync(currentStore, jobs, projectQueue, reindex);
+    jobs.register(SOURCE_SYNC_JOB, sourceSync.job());
     notifyJobs(jobs, notifications, { label: (t) => JOB_LABELS[t] ?? t, quietOnSuccess: new Set([RETENTION_JOB]) });
     let retentionTimer: ReturnType<typeof setTimeout> | undefined;
     afterOpen = (root) => {
@@ -243,6 +247,7 @@ if (!app.requestSingleInstanceLock()) {
       docs: new DocumentIntake(currentStore, pickFile, projectQueue, reindex),
       sheets: new SheetMapping(currentStore, projectQueue, reindex),
       releases: new ReleaseNotes(currentStore, pickFile, projectQueue, reindex),
+      source: sourceSync,
       diskStatus: () => (currentRoot ? diskStatus(currentRoot) : Promise.resolve({ free: null, level: 'ok' as const })),
       projects: new ProjectService(currentStore, projectQueue, { get: () => dataFolder.selectedProject(), set: (s) => dataFolder.setSelectedProject(s) }, reindex),
     });

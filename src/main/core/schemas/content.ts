@@ -230,3 +230,48 @@ export const bugsLocalSchema = {
     },
   },
 } as const;
+
+/**
+ * Source pulls (FR-04 AC4/AC6; not in FRS §22, added at F1-05a): last pulls of `source/` with the
+ * commits before/after and the changed files, the input of the Knowledge impact job (F3).
+ */
+export const sourceSyncSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['schemaVersion', 'syncs'],
+  properties: {
+    schemaVersion,
+    syncs: {
+      type: 'array',
+      maxItems: 20,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['at', 'kind', 'repoUrl', 'branch', 'to', 'changeCount', 'changes', 'truncated'],
+        properties: {
+          at: isoDateTime,
+          kind: { enum: ['clone', 'update', 'reclone'] },
+          repoUrl: { type: 'string', minLength: 1, maxLength: 500 },
+          branch: { type: 'string', minLength: 1, maxLength: 200 },
+          /** Commit before the pull; absent for a first clone (or a re-clone whose old commit is gone). */
+          from: { type: 'string', pattern: '^[0-9a-f]{40,64}$' },
+          to: { type: 'string', pattern: '^[0-9a-f]{40,64}$' },
+          /** Number of changed files (all files for a first clone without `from`). */
+          changeCount: { type: 'integer', minimum: 0 },
+          changes: {
+            type: 'array',
+            maxItems: 5000,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['status', 'path'],
+              properties: { status: { enum: ['added', 'modified', 'deleted', 'type-changed'] }, path: relPath },
+            },
+          },
+          /** True when changeCount exceeds the stored list. */
+          truncated: { type: 'boolean' },
+        },
+      },
+    },
+  },
+} as const;

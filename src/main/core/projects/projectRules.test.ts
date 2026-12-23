@@ -201,3 +201,12 @@ describe('ProjectService.validate', () => {
     expect(ok).toMatchObject({ ok: true, warnings: [{ path: '/web/roles', message: 'role "buyer" has no active test account yet; runs that need it will not start' }] });
   });
 });
+
+describe('source repository (FR-04 AC2)', () => {
+  it('a URL with credentials is refused; ssh and plain https are fine', () => {
+    const withSource = (repoUrl: string) => ({ ...app(), source: { repoUrl, branch: 'main' } }) as DataOf<'app'>;
+    expect(msgs(checkProjectRules(withSource('https://qa:token@github.com/a/b.git'), ctx()))).toEqual(['/source/repoUrl contains a user name or password; remove it (git signs in with your credential helper or SSH key)']);
+    expect(msgs(checkProjectRules(withSource('https://github.com/a/b.git'), ctx()))).toEqual([]);
+    expect(msgs(checkProjectRules(withSource('git@github.com:a/b.git'), ctx()))).toEqual([]);
+  });
+});

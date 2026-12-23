@@ -5,7 +5,7 @@ import addFormatsImport from 'ajv-formats';
 import type { ErrorObject, ValidateFunction } from 'ajv';
 import type { FromSchema, JSONSchema } from 'json-schema-to-ts';
 import { appConfigSchema, appSchema, workbenchSchema } from './project';
-import { accountsSchema, bugsLocalSchema, columnsSchema, deltaSchema, docManifestSchema, releaseManifestSchema, testCaseSchema } from './content';
+import { accountsSchema, bugsLocalSchema, columnsSchema, deltaSchema, docManifestSchema, releaseManifestSchema, sourceSyncSchema, testCaseSchema } from './content';
 import { approvalSchema, proposalSchema, runSchema } from './records';
 
 export { SCHEMA_VERSION, ITEM_TYPES, PROPOSAL_TYPES } from './common';
@@ -24,6 +24,7 @@ export const SCHEMAS = {
   approval: approvalSchema,
   proposal: proposalSchema,
   run: runSchema,
+  sourceSync: sourceSyncSchema,
 } as const;
 
 export type DataKind = keyof typeof SCHEMAS;
@@ -47,6 +48,7 @@ export interface DataTypes {
   approval: Out<typeof approvalSchema>;
   proposal: Out<typeof proposalSchema>;
   run: Out<typeof runSchema>;
+  sourceSync: Out<typeof sourceSyncSchema>;
 }
 /** Data accepted for writing: fields with a schema default may be omitted. */
 export interface DataInputTypes {
@@ -63,6 +65,7 @@ export interface DataInputTypes {
   approval: In<typeof approvalSchema>;
   proposal: In<typeof proposalSchema>;
   run: In<typeof runSchema>;
+  sourceSync: In<typeof sourceSyncSchema>;
 }
 export type DataOf<K extends DataKind> = DataTypes[K];
 export type DataInput<K extends DataKind> = DataInputTypes[K];

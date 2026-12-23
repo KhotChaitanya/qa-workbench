@@ -110,5 +110,9 @@ export function checkProjectRules(app: DataOf<'app'>, ctx: RuleContext): RuleRes
     }
     if (!sc.versionNamePattern && !sc.launchCheck) errors.push({ path: '/android/stagingCheck', message: 'needs a version pattern or a launch check' });
   }
+  // FR-04 AC2: repository credentials are never stored; git uses the user's credential helper or SSH key.
+  if (app.source && /^https:\/\/[^/?#]*@/.test(app.source.repoUrl)) {
+    errors.push({ path: '/source/repoUrl', message: 'contains a user name or password; remove it (git signs in with your credential helper or SSH key)' });
+  }
   return { errors, warnings };
 }
