@@ -26,6 +26,7 @@ import { SOURCE_SYNC_JOB, SourceSync } from './core/source/sourceSync';
 import { ClaudeStatus } from './core/ai/claudeStatus';
 import { JiraSettings } from './core/jira/jiraSettings';
 import { AccountRegistry } from './core/accounts/accountRegistry';
+import { JobWorkspaces } from './core/ai/jobWorkspace';
 import { WorkbenchSettings } from './core/settings/workbenchSettings';
 import { FileStore } from './core/fileStore';
 import { SchemaVersionGate } from './core/schemaVersionGate';
@@ -232,11 +233,21 @@ if (!app.requestSingleInstanceLock()) {
     const jiraSettings = new JiraSettings(userStore, secrets);
     // Test-account registry (F1-07): accounts.yaml on the project queue, passwords in SecretStore.
     const accounts = new AccountRegistry(currentStore, projectQueue, secrets, reindex);
+    // AI job workspaces (F2-01a): .jobs/<id>/ with the pre-job source baseline; failed ones kept 7 days.
+    const jobWorkspaces = new JobWorkspaces(currentStore, (ctx, slug) => sourceSync.baseline(ctx, slug));
     jobs.register(SOURCE_SYNC_JOB, sourceSync.job());
     notifyJobs(jobs, notifications, { label: (t) => JOB_LABELS[t] ?? t, quietOnSuccess: new Set([RETENTION_JOB]) });
     let retentionTimer: ReturnType<typeof setTimeout> | undefined;
     afterOpen = (root) => {
       clearTimeout(retentionTimer);
+      // Workspaces of jobs that ended more than 7 days ago; jobs still known to this session are kept.
+      if (!dataFolder.gate.readOnly) {
+        const active = new Set(jobs.list().filter((j) => !['succeeded', 'failed', 'cancelled'].includes(j.status)).map((j) => j.id));
+        void jobWorkspaces.sweep(active).then(
+          (ids) => ids.length > 0 && console.warn(`removed ${ids.length} old AI job workspace(s)`),
+          (e: unknown) => console.error('job workspace sweep failed:', (e as Error).message),
+        );
+      }
       retentionTimer = setTimeout(() => {
         if (!dataFolder.gate.readOnly) void Promise.resolve().then(() => jobs.submit(RETENTION_JOB, null, {})).catch(() => undefined);
       }, 30_000);

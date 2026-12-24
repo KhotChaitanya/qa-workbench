@@ -129,6 +129,22 @@ describe('path containment', () => {
   });
 });
 
+describe('removeDir', () => {
+  it('deletes a folder tree; a missing folder is fine; the data folder itself and links are refused', async () => {
+    const store = new FileStore(root);
+    await store.writeAtomic('a/b/c.txt', 'x');
+    await store.removeDir('a');
+    await expect(fs.access(path.join(root, 'a'))).rejects.toThrow();
+    await store.removeDir('a');
+    await store.removeDir('never/there');
+    await expect(store.removeDir('.')).rejects.toThrow(PathError);
+    await fs.symlink(outside, path.join(root, 'out-link'), 'dir');
+    await fs.writeFile(path.join(outside, 'keep.txt'), 'k');
+    await expect(store.removeDir('out-link')).rejects.toThrow(/symlink/);
+    expect(await fs.readdir(outside)).toEqual(['keep.txt']);
+  });
+});
+
 describe('removeFile', () => {
   it('deletes a file; a missing file is fine', async () => {
     const store = new FileStore(root);

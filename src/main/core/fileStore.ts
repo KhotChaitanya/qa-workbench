@@ -228,6 +228,7 @@ export class FileStore {
     this.gate?.assertWritable(relPath);
     const abs = this.resolve(relPath);
     if (abs === path.resolve(this.root)) throw new PathError(relPath, 'is the data folder');
+    if (!(await this.exists(relPath))) return; // nothing to delete
     await this.refuseSymlink(abs, relPath);
     await this.assertRealInside(abs, relPath);
     await this.fs.rm(abs, { recursive: true, force: true });
