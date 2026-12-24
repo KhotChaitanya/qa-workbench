@@ -9,6 +9,7 @@ const T = '2026-12-21T10:00:00Z';
 /** One minimal valid document per kind. Functions, so each test gets a fresh object (useDefaults mutates). */
 const valid: Record<DataKind, () => Record<string, unknown>> = {
   appConfig: () => ({ schemaVersion: 1, dataRoot: '/Users/a/QA-Workbench' }),
+  jiraConfig: () => ({ schemaVersion: 1, siteUrl: 'https://team.atlassian.net', email: 'qa@example.test' }),
   aiConfig: () => ({ schemaVersion: 1, claudePath: '/Users/a/.local/bin/claude', personalInstructionsAccepted: false }),
   workbench: () => ({ schemaVersion: 1, qaIdentity: { name: 'Asha', code: 'AS' } }),
   app: () => ({

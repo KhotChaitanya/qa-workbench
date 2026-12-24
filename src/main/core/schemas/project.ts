@@ -29,6 +29,18 @@ export const aiConfigSchema = {
   },
 } as const;
 
+/** userData/jira.json: Jira site and account email of this machine (F1-06b); the token is in SecretStore. */
+export const jiraConfigSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['schemaVersion', 'siteUrl', 'email'],
+  properties: {
+    schemaVersion,
+    siteUrl: { type: 'string', pattern: '^https://[^/?#@\\s]+$', maxLength: 300 },
+    email: { type: 'string', minLength: 3, maxLength: 254 },
+  },
+} as const;
+
 const hostList = { type: 'array', uniqueItems: true, items: host } as const;
 
 export const workbenchSchema = {

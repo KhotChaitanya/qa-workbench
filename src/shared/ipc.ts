@@ -5,6 +5,27 @@ import type { Channel } from './channels';
 
 const empty = z.object({}).strict();
 
+const workbenchForm = z
+  .object({
+    qaIdentity: z.object({ name: z.string().max(200), code: z.string().max(20) }).strict(),
+    preferences: z
+      .object({
+        runMode: z.enum(['watch', 'fast']),
+        slowMoMs: z.number().int(),
+        otpTimeoutSec: z.number().int(),
+        workers: z.number().int(),
+        retriesFast: z.number().int(),
+        retriesWatch: z.number().int(),
+        retentionRuns: z.number().int(),
+      })
+      .strict(),
+    blockedDomains: z.array(z.string().max(300)).max(500),
+    blockedPackages: z.array(z.string().max(300)).max(500),
+  })
+  .strict();
+
+const jiraView = z.object({ siteUrl: z.string().nullable(), email: z.string().nullable(), token: z.enum(['ok', 'missing', 'unreadable']), tokenProblem: z.string().nullable() });
+
 const aiStatus = z.object({
   checkedAt: z.string(),
   binary: z.object({ path: z.string(), source: z.enum(['settings', 'install', 'ide', 'path']) }).nullable(),
@@ -82,7 +103,7 @@ export type DataFolderStatusDto = z.infer<typeof dataFolderStatus>;
 export const ipcSchemas = {
   'app.info': {
     request: empty,
-    response: z.object({ version: z.string(), platform: z.string(), electron: z.string(), packaged: z.boolean(), sqlite: z.string() }),
+    response: z.object({ version: z.string(), platform: z.string(), electron: z.string(), packaged: z.boolean(), sqlite: z.string(), dataFormat: z.number().int() }),
   },
   'dataFolder.status': { request: empty, response: dataFolderStatus },
   /** Opens the system folder picker. The main process remembers the chosen path for dataFolder.initialize. */
@@ -263,6 +284,28 @@ export const ipcSchemas = {
   },
   /** G-16: the user accepts (or withdraws) that ~/.claude/CLAUDE.md may apply to jobs where its exclusion is not verified. */
   'ai.setPersonalInstructions': { request: z.object({ accepted: z.boolean() }).strict(), response: aiStatus },
+  /** workbench.yaml as a Settings form (F1-06b, FR-17 AC3) and its hash. */
+  'settings.get': { request: empty, response: z.object({ form: workbenchForm, hash: z.string().nullable() }) },
+  /** Saves the form if workbench.yaml is unchanged since settings.get; the main process normalises and validates. */
+  'settings.save': {
+    request: z.object({ form: workbenchForm, expectedHash: z.string().nullable() }).strict(),
+    response: z.union([
+      z.object({ ok: z.literal(true), hash: z.string().nullable(), form: workbenchForm }),
+      z.object({ ok: z.literal(false), conflict: z.boolean(), errors: z.array(z.string()) }),
+    ]),
+  },
+  /** Jira site, email and whether a token is stored (never the token) (F1-06b, FR-17 AC2). */
+  'jira.get': { request: empty, response: jiraView },
+  /** Site and email; token only when a new one is entered (write-only, kept in SecretStore). */
+  'jira.save': {
+    request: z.object({ siteUrl: z.string().max(300), email: z.string().max(254), token: z.string().max(2000).optional() }).strict(),
+    response: z.union([z.object({ ok: z.literal(true), view: jiraView }), z.object({ ok: z.literal(false), errors: z.array(z.string()) })]),
+  },
+  'jira.clear': { request: empty, response: jiraView },
+  /** GET /rest/api/3/myself from the main process; only the display name comes back. */
+  'jira.test': { request: empty, response: z.union([z.object({ ok: z.literal(true), displayName: z.string().nullable() }), z.object({ ok: z.literal(false), error: z.string() })]) },
+  /** Opens the latest GitHub Release page in the browser (FR-17 AC4); the URL is fixed in the main process. */
+  'app.openReleases': { request: empty, response: z.object({ ok: z.literal(true) }) },
   /** Projects (F1-01a): every project incl. archived ones, unusable project folders, and the remembered selection. */
   'project.list': {
     request: empty,

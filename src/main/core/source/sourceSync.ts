@@ -30,7 +30,8 @@ import { JobError, projectLock, type JobContext, type JobDefinition, type JobInf
 import { runProcess, TIMEOUTS } from '../jobs/runProcess';
 import type { DataOf } from '../schemas';
 import { removeTree, setTreeReadOnly, writableFiles } from './readOnly';
-import { assertUnchanged, currentHash } from '../approvals/projectQueue';
+import { currentHash } from '../approvals/projectQueue';
+import { updateWorkbench } from '../settings/workbenchFile';
 import { DEFAULT_EXCLUDES, effectiveExcludes, excludeListProblems, excludeMatcher, FIXED_EXCLUDES, sparseLines } from '../../../shared/sourceExcludes';
 
 export const SOURCE_SYNC_JOB = 'source.sync';
@@ -203,7 +204,6 @@ type Git = (a: string[], cwd: string) => Promise<Exec>;
 type Must = (a: string[], cwd: string, what: string) => Promise<string[]>;
 
 export class SourceSync {
-  private excludesTail: Promise<unknown> = Promise.resolve();
   /** Re-clone suggestion of the last failed pull per project (job id -> message). */
   private readonly stops = new Map<string, { jobId: string; message: string }>();
   private readonly fs: Pick<typeof nodeFs, 'lstat' | 'realpath'>;
@@ -530,15 +530,8 @@ export class SourceSync {
     const list = patterns.map((p) => p.trim()).filter((p) => p && !(FIXED_EXCLUDES as readonly string[]).includes(p)).filter((p, i, a) => a.indexOf(p) === i);
     const errors = excludeListProblems(list);
     if (errors.length) return { ok: false, errors };
-    const task = this.excludesTail.then(async () => {
-      const store = this.store();
-      await assertUnchanged(store, WORKBENCH, expectedHash);
-      const wb = await store.readData('workbench', WORKBENCH);
-      await store.writeData('workbench', WORKBENCH, { ...wb, sourceExcludes: list });
-      return { ok: true as const, hash: await currentHash(store, WORKBENCH) };
-    });
-    this.excludesTail = task.catch(() => undefined);
-    return task;
+    // Shared queue with the other workbench.yaml editors (Settings, F1-06b).
+    return { ok: true, hash: await updateWorkbench(this.store(), expectedHash, (wb) => ({ ...wb, sourceExcludes: list })) };
   }
 
   private async editableExcludes(store: FileStore): Promise<string[]> {

@@ -272,3 +272,9 @@ label.check { display: flex; gap: 8px; align-items: flex-start; }
 label.check input { margin-top: 2px; }
 .ai-state { font-size: 14px; font-weight: 600; margin: 6px 0; }
 .ai-actions { margin-top: 12px; }
+.settings-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px 16px; margin-top: 10px; }
+.settings-grid.two { grid-template-columns: 1fr 1fr; }
+.settings-grid .field { display: grid; gap: 4px; font-size: 13px; }
+.settings-grid input, .settings-grid select, .settings-grid textarea { font: inherit; font-size: 13px; color: var(--text); background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.settings-grid textarea { resize: vertical; }
+.settings-grid input:focus, .settings-grid select:focus, .settings-grid textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }

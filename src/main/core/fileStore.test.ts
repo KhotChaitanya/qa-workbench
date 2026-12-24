@@ -129,6 +129,31 @@ describe('path containment', () => {
   });
 });
 
+describe('removeFile', () => {
+  it('deletes a file; a missing file is fine', async () => {
+    const store = new FileStore(root);
+    await store.writeAtomic('jira.json', '{}');
+    await store.removeFile('jira.json');
+    await expect(fs.access(path.join(root, 'jira.json'))).rejects.toThrow();
+    await store.removeFile('jira.json');
+    await store.removeFile('never/there.json');
+  });
+  it('refuses links, folders, paths outside and files under a linked folder; nothing outside is touched', async () => {
+    await fs.writeFile(path.join(outside, 'target.json'), '{}');
+    await fs.symlink(path.join(outside, 'target.json'), path.join(root, 'link.json'));
+    await fs.symlink(outside, path.join(root, 'dirlink'), 'dir');
+    await fs.mkdir(path.join(root, 'folder'));
+    const store = new FileStore(root);
+    await expect(store.removeFile('link.json')).rejects.toThrow(/is a symlink/);
+    await expect(store.removeFile('folder')).rejects.toThrow(/is a folder/);
+    await expect(store.removeFile('dirlink/target.json')).rejects.toThrow(/symlink/);
+    await expect(store.removeFile('../x.json')).rejects.toThrow(PathError);
+    expect(await fs.readdir(outside)).toEqual(['target.json']);
+    expect((await fs.lstat(path.join(root, 'link.json'))).isSymbolicLink()).toBe(true);
+    expect((await fs.stat(path.join(root, 'folder'))).isDirectory()).toBe(true);
+  });
+});
+
 describe('rename retries (Windows antivirus / indexer locks, simulated)', () => {
   function flakyFs(failures: string[]): { fs: Fs; renames: () => number } {
     let n = 0;

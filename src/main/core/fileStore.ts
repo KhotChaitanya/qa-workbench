@@ -211,6 +211,18 @@ export class FileStore {
     await this.renameWithRetry(from, to);
   }
 
+  /** Deletes one file (missing is fine). A link is refused, never followed. */
+  async removeFile(relPath: string): Promise<void> {
+    this.gate?.assertWritable(relPath);
+    const abs = this.resolve(relPath);
+    await this.refuseSymlink(abs, relPath);
+    // A missing parent folder means there is nothing to delete; check the nearest folder that exists.
+    await this.assertRealInside(await this.existingAncestor(path.dirname(abs)), relPath);
+    const st = await this.fs.lstat(abs).catch(() => null);
+    if (st?.isDirectory()) throw new PathError(relPath, 'is a folder');
+    await this.fs.rm(abs, { force: true });
+  }
+
   /** Deletes a folder and everything in it. Links inside are removed, never followed. */
   async removeDir(relPath: string): Promise<void> {
     this.gate?.assertWritable(relPath);

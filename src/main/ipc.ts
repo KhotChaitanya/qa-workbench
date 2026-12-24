@@ -1,5 +1,5 @@
 // Typed IPC registration (design §3.6/§3.7): sender-frame origin check, then zod validation.
-import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import Database from 'better-sqlite3';
 import type { Channel } from '../shared/channels';
 import { ipcSchemas, type IpcRequest, type IpcResponse } from '../shared/ipc';
@@ -9,6 +9,13 @@ import type { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IntakeError, type DocumentIntake } from './core/docs/documentIntake';
 import { SourceError, type SourceSync } from './core/source/sourceSync';
 import type { ClaudeStatus } from './core/ai/claudeStatus';
+import type { JiraSettings } from './core/jira/jiraSettings';
+import type { WorkbenchSettings } from './core/settings/workbenchSettings';
+import { SCHEMA_VERSION } from './core/schemas';
+import { SecretUnavailableError } from './core/secrets/secretStore';
+
+/** "Check for new release" (FR-17 AC4): a fixed address, never one from the renderer. */
+export const RELEASES_URL = 'https://github.com/KhotChaitanya/qa-workbench/releases/latest';
 import { ReleaseError, type ReleaseNotes } from './core/releases/releaseNotes';
 import { MappingError, type SheetMapping } from './core/sheets/sheetMapping';
 import { JobError } from './core/jobs/jobRunner';
@@ -47,6 +54,10 @@ export interface Services {
   sheets: SheetMapping;
   releases: ReleaseNotes;
   source: SourceSync;
+  /** Settings form for workbench.yaml (F1-06b). */
+  workbench: WorkbenchSettings;
+  /** Jira site, email and token of this machine (F1-06b). */
+  jira: JiraSettings;
   /** AI status and AI settings of this machine (F1-06a). */
   ai: ClaudeStatus;
   /** Free space on the data folder's disk (C-13). */
@@ -61,6 +72,7 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
     electron: process.versions.electron ?? 'unknown',
     packaged: app.isPackaged,
     sqlite: sqliteVersion(),
+    dataFormat: SCHEMA_VERSION,
   }));
   handle('dataFolder.status', devOrigin, () => services.dataFolder.status());
   handle('dataFolder.choose', devOrigin, () => services.dataFolder.choose());
@@ -142,6 +154,24 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
       if (e instanceof ConflictError) return { ok: false as const, conflict: true, errors: [e.message] };
       throw e;
     }
+  });
+  // Settings (F1-06b).
+  handle('settings.get', devOrigin, () => services.workbench.get());
+  handle('settings.save', devOrigin, (req) => services.workbench.save(req.form, req.expectedHash));
+  handle('jira.get', devOrigin, () => services.jira.get());
+  handle('jira.save', devOrigin, async (req) => {
+    try {
+      return await services.jira.save(req);
+    } catch (e) {
+      if (e instanceof SecretUnavailableError) return { ok: false as const, errors: [e.message] };
+      throw e;
+    }
+  });
+  handle('jira.clear', devOrigin, () => services.jira.clear());
+  handle('jira.test', devOrigin, () => services.jira.test());
+  handle('app.openReleases', devOrigin, async () => {
+    await shell.openExternal(RELEASES_URL);
+    return { ok: true as const };
   });
   handle('ai.status', devOrigin, (req) => services.ai.status(req.refresh));
   handle('ai.chooseBinary', devOrigin, async (req) => {

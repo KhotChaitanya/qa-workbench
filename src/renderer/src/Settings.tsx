@@ -2,14 +2,21 @@ import { useCallback, useEffect, useState } from 'react';
 import { invoke } from './api';
 import type { IpcResponse } from '../../shared/ipc';
 import { excludeListProblems } from '../../shared/sourceExcludes';
+import { AboutPanel, DataFolderPanel } from './SettingsAbout';
+import { JiraPanel } from './SettingsJira';
+import { WorkbenchPanel } from './SettingsWorkbench';
 
-// Settings tab. F1-05b: files kept out of every project's source/ checkout (FR-04 AC3a). The rest of
-// Settings (AI status, Jira, identity, blocked lists, defaults, retention) comes with F1-06a/b.
+// Settings tab (FR-17): AI status (F1-06a), identity, run defaults and production blocklists, Jira,
+// excluded source files (F1-05b), data folder and About (F1-06b).
 export function SettingsPage() {
   return (
     <section className="settings" aria-label="Settings">
       <AiPanel />
+      <WorkbenchPanel />
+      <JiraPanel />
       <SourceExcludesPanel />
+      <DataFolderPanel />
+      <AboutPanel />
     </section>
   );
 }
