@@ -27,6 +27,7 @@ import { ClaudeStatus } from './core/ai/claudeStatus';
 import { JiraSettings } from './core/jira/jiraSettings';
 import { AccountRegistry } from './core/accounts/accountRegistry';
 import { JobWorkspaces } from './core/ai/jobWorkspace';
+import { InvocationFiles } from './core/ai/claudeInvocation';
 import { WorkbenchSettings } from './core/settings/workbenchSettings';
 import { FileStore } from './core/fileStore';
 import { SchemaVersionGate } from './core/schemaVersionGate';
@@ -153,6 +154,8 @@ if (!app.requestSingleInstanceLock()) {
     // Test credentials a crashed run left behind are deleted before anything else starts (C-06d).
     const runSecrets = new RunSecrets(path.join(app.getPath('userData'), 'run-secrets'));
     await runSecrets.sweep().catch((e: unknown) => console.error('run-secrets sweep failed:', (e as Error).message));
+    // Per-job Claude settings files of an earlier session (F2-01b); no job runs yet.
+    await new InvocationFiles(app.getPath('userData')).sweep().catch((e: unknown) => console.error('claude settings sweep failed:', (e as Error).message));
     hardenSession(session.defaultSession, hardening); // no-op if session-created already did it
     handleAppProtocol(path.join(__dirname, '../renderer'));
     // The data folder must stay outside the app: the install folder when packaged, the repository in development.
