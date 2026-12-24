@@ -8,6 +8,7 @@ import { ConflictError, type EditorSaves, type ProjectQueue } from './core/appro
 import type { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IntakeError, type DocumentIntake } from './core/docs/documentIntake';
 import { SourceError, type SourceSync } from './core/source/sourceSync';
+import type { ClaudeStatus } from './core/ai/claudeStatus';
 import { ReleaseError, type ReleaseNotes } from './core/releases/releaseNotes';
 import { MappingError, type SheetMapping } from './core/sheets/sheetMapping';
 import { JobError } from './core/jobs/jobRunner';
@@ -46,6 +47,8 @@ export interface Services {
   sheets: SheetMapping;
   releases: ReleaseNotes;
   source: SourceSync;
+  /** AI status and AI settings of this machine (F1-06a). */
+  ai: ClaudeStatus;
   /** Free space on the data folder's disk (C-13). */
   diskStatus: () => Promise<DiskStatus>;
   projects: ProjectService;
@@ -140,6 +143,20 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
       throw e;
     }
   });
+  handle('ai.status', devOrigin, (req) => services.ai.status(req.refresh));
+  handle('ai.chooseBinary', devOrigin, async (req) => {
+    let file: string | null = null;
+    if (!req.auto) {
+      file = await pickProgram();
+      if (!file) return { ok: false as const, cancelled: true, error: null };
+    }
+    try {
+      return { ok: true as const, status: await services.ai.setBinary(file) };
+    } catch (e) {
+      return { ok: false as const, cancelled: false, error: (e as Error).message };
+    }
+  });
+  handle('ai.setPersonalInstructions', devOrigin, (req) => services.ai.setPersonalAccepted(req.accepted));
   handle('disk.status', devOrigin, () => services.diskStatus());
   // Projects (F1-01a): app.yaml is validated in ProjectService; the renderer never names a path.
   handle('project.list', devOrigin, () => services.projects.list());
@@ -168,6 +185,19 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
 export async function pickFile(o: { title: string; extensions: readonly string[] }): Promise<string | null> {
   const win = BrowserWindow.getFocusedWindow();
   const opts: Electron.OpenDialogOptions = { title: o.title, buttonLabel: 'Upload', properties: ['openFile'], filters: [{ name: 'Documents', extensions: [...o.extensions] }] };
+  const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+  return r.canceled || r.filePaths.length === 0 ? null : (r.filePaths[0] ?? null);
+}
+
+/** System picker for the claude program (no extension on macOS; claude.exe on Windows). */
+export async function pickProgram(): Promise<string | null> {
+  const win = BrowserWindow.getFocusedWindow();
+  const opts: Electron.OpenDialogOptions = {
+    title: 'Choose the Claude Code program (claude)',
+    buttonLabel: 'Use this program',
+    properties: ['openFile', 'showHiddenFiles'],
+    ...(process.platform === 'win32' ? { filters: [{ name: 'Programs', extensions: ['exe'] }] } : {}),
+  };
   const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
   return r.canceled || r.filePaths.length === 0 ? null : (r.filePaths[0] ?? null);
 }

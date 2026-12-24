@@ -15,6 +15,20 @@ export const appConfigSchema = {
   },
 } as const;
 
+/** userData/ai.json: AI settings of this machine (F1-06a), never synced. */
+export const aiConfigSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['schemaVersion'],
+  properties: {
+    schemaVersion,
+    /** The claude program chosen in Settings (system file dialog); absent = automatic detection. */
+    claudePath: { type: 'string', minLength: 1, maxLength: 1000 },
+    /** The user accepted that ~/.claude/CLAUDE.md may apply to jobs where its exclusion is not verified (G-16). */
+    personalInstructionsAccepted: { type: 'boolean' },
+  },
+} as const;
+
 const hostList = { type: 'array', uniqueItems: true, items: host } as const;
 
 export const workbenchSchema = {

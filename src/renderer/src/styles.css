@@ -267,3 +267,8 @@ button.link.small-text { font-size: 12px; }
 ul.error { padding-left: 18px; margin: 0 0 8px; }
 .ok-text { color: #86efac; margin: 0 0 8px; }
 .excludes-actions { margin-top: 4px; }
+.ai-sub { margin-top: 14px; }
+label.check { display: flex; gap: 8px; align-items: flex-start; }
+label.check input { margin-top: 2px; }
+.ai-state { font-size: 14px; font-weight: 600; margin: 6px 0; }
+.ai-actions { margin-top: 12px; }

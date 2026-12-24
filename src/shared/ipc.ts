@@ -4,6 +4,22 @@ import { z } from 'zod';
 import type { Channel } from './channels';
 
 const empty = z.object({}).strict();
+
+const aiStatus = z.object({
+  checkedAt: z.string(),
+  binary: z.object({ path: z.string(), source: z.enum(['settings', 'install', 'ide', 'path']) }).nullable(),
+  binaryProblem: z.string().nullable(),
+  version: z.string().nullable(),
+  versionState: z.enum(['ok', 'too-old', 'newer-than-tested', 'unknown']),
+  auth: z.enum(['signed-in', 'signed-out', 'unknown']),
+  authMethod: z.string().nullable(),
+  personal: z.object({ exists: z.boolean(), exclusionVerified: z.boolean(), accepted: z.boolean() }),
+  available: z.boolean(),
+  blockers: z.array(z.string()),
+  warnings: z.array(z.string()),
+  min: z.string(),
+  maxTested: z.string(),
+});
 const slug = z.string().regex(/^[a-z0-9-]{1,40}$/);
 /** app.yaml as a plain object; its shape is checked by the data-file schema in the main process. */
 const appObject = z.record(z.string(), z.unknown());
@@ -238,6 +254,15 @@ export const ipcSchemas = {
       z.object({ ok: z.literal(false), conflict: z.boolean(), errors: z.array(z.string()) }),
     ]),
   },
+  /** AI status (F1-06a): Claude Code binary, version range, sign-in state (never account details), personal instructions (G-16). refresh re-runs the checks. */
+  'ai.status': { request: z.object({ refresh: z.boolean() }).strict(), response: aiStatus },
+  /** auto=false: the main process shows the system file dialog to choose the claude program; auto=true: back to automatic detection. */
+  'ai.chooseBinary': {
+    request: z.object({ auto: z.boolean() }).strict(),
+    response: z.union([z.object({ ok: z.literal(true), status: aiStatus }), z.object({ ok: z.literal(false), cancelled: z.boolean(), error: z.string().nullable() })]),
+  },
+  /** G-16: the user accepts (or withdraws) that ~/.claude/CLAUDE.md may apply to jobs where its exclusion is not verified. */
+  'ai.setPersonalInstructions': { request: z.object({ accepted: z.boolean() }).strict(), response: aiStatus },
   /** Projects (F1-01a): every project incl. archived ones, unusable project folders, and the remembered selection. */
   'project.list': {
     request: empty,
