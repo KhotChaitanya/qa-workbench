@@ -154,6 +154,14 @@ export function notifyJobs(runner: Pick<JobRunner, 'onEvent'>, svc: Notification
     closePrompt(job);
     switch (job.status) {
       case 'waiting-for-user': {
+        if (job.parked) {
+          // Parked (e.g. AI quota reached): no question to answer; the QA retries or cancels it.
+          const key = `parked:${job.id}`;
+          openPrompt.set(job.id, key);
+          const until = job.parked.until ? ` (from ${job.parked.until})` : '';
+          svc.add({ kind: 'input-needed', key, title: `${label(job.type)} is waiting`, body: `${job.parked.message}${until}`, desktopBody: job.parked.message, project: job.project, jobId: job.id });
+          return;
+        }
         if (!job.prompt) return;
         const key = `prompt:${job.prompt.promptId}`;
         openPrompt.set(job.id, key);

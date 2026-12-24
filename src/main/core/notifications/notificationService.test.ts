@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { JobRunner, type JobContext } from '../jobs/jobRunner';
+import { JobRunner, JobWaitError, type JobContext } from '../jobs/jobRunner';
 import { NotificationService, notifyJobs, type DesktopSink } from './notificationService';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -187,6 +187,21 @@ describe('notifyJobs', () => {
     runner.cancel(a);
     await tick();
     expect(svc.list()).toMatchObject([{ kind: 'input-needed', resolved: true }]);
+  });
+
+  it('a parked job (quota) notifies with its message and is resolved when retried', async () => {
+    const { runner, svc, ends } = setup();
+    const a = runner.submit('run', 'demo');
+    await tick();
+    ends.get(a)!.fail(new JobWaitError('AI quota reached — try again later', new Date('2026-12-24T15:00:00Z')));
+    await tick();
+    expect(svc.list()).toMatchObject([{ kind: 'input-needed', title: 'Test run is waiting', body: 'AI quota reached — try again later (from 2026-12-24T15:00:00.000Z)', resolved: false, jobId: a }]);
+    const b = runner.retry(a)!;
+    await tick();
+    expect(svc.list().find((i) => i.jobId === a)).toMatchObject({ resolved: true });
+    ends.get(b)!.fail(new JobWaitError('AI quota reached — try again later'));
+    await tick();
+    expect(svc.list().find((i) => i.jobId === b)).toMatchObject({ body: 'AI quota reached — try again later', resolved: false });
   });
 
   it('a second prompt resolves the first and adds its own entry', async () => {

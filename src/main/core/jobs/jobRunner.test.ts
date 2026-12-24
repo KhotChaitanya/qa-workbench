@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { JobError, JobRunner, projectLock, type JobContext, type JobEvent } from './jobRunner';
+import { JobError, JobRunner, JobWaitError, projectLock, type JobContext, type JobEvent } from './jobRunner';
 
 /** A job whose end the test controls. */
 function gate() {
@@ -235,5 +235,104 @@ describe('events, log and history', () => {
     const r = new JobRunner();
     r.register('x', { writesData: false, locks: () => [], run: async () => null });
     expect(() => r.register('x', { writesData: false, locks: () => [], run: async () => null })).toThrow(/already registered/);
+  });
+});
+
+describe('parked jobs (JobWaitError: AI quota reached)', () => {
+  const until = new Date('2026-12-24T15:00:00Z');
+  function quota(times = 1) {
+    const runner = new JobRunner();
+    let runs = 0;
+    const seen: unknown[] = [];
+    runner.register('ai', {
+      writesData: true,
+      locks: (p) => [projectLock(p!)],
+      run: async (ctx) => {
+        runs++;
+        seen.push(ctx.params);
+        if (runs <= times) throw new JobWaitError('AI quota reached — try again later', until);
+        return 'done';
+      },
+    });
+    runner.register('other', { writesData: true, locks: (p) => [projectLock(p!)], run: async () => 'ok' });
+    return { runner, runs: () => runs, seen };
+  }
+
+  it('parks as waiting-for-user without its lock; other jobs of the project run', async () => {
+    const { runner } = quota();
+    const id = runner.submit('ai', 'demo', { task: 't' });
+    await tick();
+    expect(runner.get(id)).toMatchObject({ status: 'waiting-for-user', error: null, prompt: null, parked: { message: 'AI quota reached — try again later', until: '2026-12-24T15:00:00.000Z' } });
+    expect(runner.get(id)!.endedAt).not.toBeNull();
+    const other = runner.submit('other', 'demo');
+    expect((await runner.wait(other)).status).toBe('succeeded');
+  });
+
+  it('retry starts a fresh job with the same parameters; the parked one ends as cancelled', async () => {
+    const { runner, seen } = quota();
+    const id = runner.submit('ai', 'demo', { task: 't' });
+    await tick();
+    const next = runner.retry(id)!;
+    expect(next).not.toBe(id);
+    expect(await runner.wait(id)).toMatchObject({ status: 'cancelled', error: `Retried as job ${next}`, parked: null });
+    expect(await runner.wait(next)).toMatchObject({ status: 'succeeded', result: 'done', retryOf: id, project: 'demo', type: 'ai' });
+    expect(seen).toEqual([{ task: 't' }, { task: 't' }]);
+  });
+
+  it('a job that parks again can be retried again; retry of a job that is not parked does nothing', async () => {
+    const { runner } = quota(2);
+    const id = runner.submit('ai', 'demo');
+    await tick();
+    const second = runner.retry(id)!;
+    await tick();
+    expect(runner.get(second)!.status).toBe('waiting-for-user');
+    expect(runner.retry(id)).toBeNull(); // already retried
+    const third = runner.retry(second)!;
+    expect((await runner.wait(third)).status).toBe('succeeded');
+    expect(runner.retry(third)).toBeNull();
+    expect(runner.retry('nope')).toBeNull();
+  });
+
+  it('cancel ends a parked job; shutdown ends parked jobs too', async () => {
+    const { runner } = quota(5);
+    const a = runner.submit('ai', 'demo');
+    const b = runner.submit('ai', 'shop');
+    await tick();
+    expect(runner.cancel(a)).toBe(true);
+    expect(await runner.wait(a)).toMatchObject({ status: 'cancelled', error: null, parked: null });
+    expect(runner.cancel(a)).toBe(false);
+    await runner.shutdown();
+    expect(runner.get(b)!.status).toBe('cancelled');
+  });
+
+  it('a retry that cannot be queued leaves the job parked', async () => {
+    let ro = false;
+    const runner = new JobRunner({ isReadOnly: () => ro });
+    runner.register('ai', { writesData: true, locks: () => [], run: async () => { throw new JobWaitError('wait'); } });
+    const id = runner.submit('ai', 'demo');
+    await tick();
+    ro = true;
+    expect(() => runner.retry(id)).toThrow(/read-only/);
+    expect(runner.get(id)).toMatchObject({ status: 'waiting-for-user', parked: { message: 'wait', until: null } });
+  });
+
+  it('a wait error while cancelling or closing is not a park', async () => {
+    const runner = new JobRunner();
+    runner.register('ai', {
+      writesData: true,
+      locks: () => [],
+      run: (ctx) => new Promise((_, reject) => ctx.signal.addEventListener('abort', () => reject(new JobWaitError('wait')))),
+    });
+    const id = runner.submit('ai', 'demo');
+    runner.cancel(id);
+    expect((await runner.wait(id)).status).toBe('cancelled');
+  });
+
+  it('the parked message is masked like other job text', async () => {
+    const runner = new JobRunner({ secretValues: () => ['Secret#1'] });
+    runner.register('ai', { writesData: true, locks: () => [], run: async () => { throw new JobWaitError('quota for Secret#1', new Date('bad')); } });
+    const id = runner.submit('ai', 'demo');
+    await tick();
+    expect(runner.get(id)!.parked).toEqual({ message: 'quota for ***', until: null });
   });
 });

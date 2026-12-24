@@ -28,6 +28,7 @@ import { JiraSettings } from './core/jira/jiraSettings';
 import { AccountRegistry } from './core/accounts/accountRegistry';
 import { JobWorkspaces } from './core/ai/jobWorkspace';
 import { InvocationFiles } from './core/ai/claudeInvocation';
+import { Proposals } from './core/ai/proposals';
 import { WorkbenchSettings } from './core/settings/workbenchSettings';
 import { FileStore } from './core/fileStore';
 import { SchemaVersionGate } from './core/schemaVersionGate';
@@ -238,6 +239,8 @@ if (!app.requestSingleInstanceLock()) {
     const accounts = new AccountRegistry(currentStore, projectQueue, secrets, reindex);
     // AI job workspaces (F2-01a): .jobs/<id>/ with the pre-job source baseline; failed ones kept 7 days.
     const jobWorkspaces = new JobWorkspaces(currentStore, (ctx, slug) => sourceSync.baseline(ctx, slug));
+    // AI proposals (F2-02b): proposals/<type>/<id>/, written to a hidden temp folder and renamed.
+    const proposals = new Proposals(currentStore);
     jobs.register(SOURCE_SYNC_JOB, sourceSync.job());
     notifyJobs(jobs, notifications, { label: (t) => JOB_LABELS[t] ?? t, quietOnSuccess: new Set([RETENTION_JOB]) });
     let retentionTimer: ReturnType<typeof setTimeout> | undefined;
@@ -250,6 +253,13 @@ if (!app.requestSingleInstanceLock()) {
           (ids) => ids.length > 0 && console.warn(`removed ${ids.length} old AI job workspace(s)`),
           (e: unknown) => console.error('job workspace sweep failed:', (e as Error).message),
         );
+        // Temp proposal folders left by a crash; only when no job could be writing one.
+        if (active.size === 0) {
+          void proposals.sweepTemp().then(
+            (dirs) => dirs.length > 0 && console.warn(`removed ${dirs.length} unfinished proposal folder(s)`),
+            (e: unknown) => console.error('proposal sweep failed:', (e as Error).message),
+          );
+        }
       }
       retentionTimer = setTimeout(() => {
         if (!dataFolder.gate.readOnly) void Promise.resolve().then(() => jobs.submit(RETENTION_JOB, null, {})).catch(() => undefined);

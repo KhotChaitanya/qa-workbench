@@ -92,7 +92,8 @@ describe.skipIf(process.platform === 'win32')('runClaude', () => {
     expect(JSON.parse(s.settings!).permissions.allow).toEqual(['Read(./**)', 'Edit(./out/**)']);
     expect(s.args).not.toContain('--mcp-config');
     expect(s.env.FAKE_OUT).toBeDefined();
-    expect(out.init.claude_code_version).toBe('2.1.348');
+    expect(out.init?.claude_code_version).toBe('2.1.348');
+    expect(out.limit).toBeNull();
     expect(out.result).toMatchObject({ subtype: 'success', isError: false, numTurns: 5 });
     expect(out.rateLimits).toEqual([{ kind: 'rate_limit', status: 'allowed', rateLimitType: 'five_hour', resetsAt: 1797846000 }]);
     expect(out.deniedTools.sort()).toEqual(['Glob', 'Read']);
@@ -145,6 +146,23 @@ describe.skipIf(process.platform === 'win32')('runClaude', () => {
     expect((await runClaude(ctx(), viaLink)).result?.isError).toBe(false);
     const err = await runClaude(ctx(), await input([initEvent(path.join(dir, 'home')), 'HANG'])).catch((e: unknown) => e);
     expect((err as ClaudeDriftError).problems).toEqual(['the working folder is not the job workspace']);
+  });
+
+  it('a used-up usage window stops the CLI at once and is returned as a limit, not an error', async () => {
+    const rejected = { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1797846000, rateLimitType: 'five_hour' } };
+    const out = await runClaude(ctx(), await input([initEvent(ws), { type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', rateLimitType: 'five_hour' } }, rejected, 'HANG']));
+    expect(out.limit).toEqual({ resetsAt: 1797846000, rateLimitType: 'five_hour' });
+    expect(out.result).toBeNull();
+    expect(out.rateLimits.map((r) => r.status)).toEqual(['allowed_warning', 'rejected']);
+    expect(await fs.readFile(path.join(dir, 'out.json.sig'), 'utf8')).toBe('SIGINT');
+    expect(logs).toContain('[claude] stopped: usage limit reached');
+    expect(logs).toContain('[claude] rate limit: allowed_warning (five_hour)');
+  });
+
+  it('a limit before init is still a limit; nothing after it is used', async () => {
+    const rejected = { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: null } };
+    const out = await runClaude(ctx(), await input([rejected, initEvent(ws, { tools: ['Bash'] }), resultEvent()]));
+    expect(out).toMatchObject({ init: null, result: null, limit: { resetsAt: null, rateLimitType: null } });
   });
 
   it('a tool call before init is drift', async () => {

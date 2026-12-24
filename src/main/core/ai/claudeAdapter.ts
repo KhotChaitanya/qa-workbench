@@ -5,7 +5,11 @@
 // 3. Parses the stream: raw lines never reach the job log, only summarize() lines.
 // 4. Start gate on system/init; a tool call, text or result before init is drift too. Drift stops the
 //    tree at once and fails the job with "Claude configuration drift: ...".
-// 5. Always deletes the per-job files. End gates and status mapping are F2-02b.
+// 5. Usage limit (F2-02b, design §3.1 status mapping): a rate_limit_event whose status is `rejected`
+//    means a subscription window is used up until resetsAt; the CLI is stopped at once and the outcome
+//    carries `limit` (aiOutcome maps it to waiting-for-user). Transient 429s arrive as api_retry instead
+//    and the CLI retries them itself.
+// 6. Always deletes the per-job files. End gates and the proposal are aiJob.ts.
 import * as fsp from 'node:fs/promises';
 import type { ExitInfo } from '../jobs/processTree';
 import { JobError, type JobContext } from '../jobs/jobRunner';
@@ -35,11 +39,14 @@ export interface ClaudeRunInput {
 }
 
 export interface ClaudeRunOutcome {
-  init: Record<string, unknown>;
+  /** Null only when a usage limit stopped the run before init arrived. */
+  init: Record<string, unknown> | null;
   result: ResultEvent | null;
   rateLimits: RateLimitEvent[];
   retries: ApiRetryEvent[];
   deniedTools: string[];
+  /** Set when the run was stopped because a usage limit was reached. */
+  limit: { resetsAt: number | null; rateLimitType: string | null } | null;
   exit: ExitInfo;
 }
 
@@ -65,9 +72,10 @@ export async function runClaude(ctx: JobContext<unknown>, i: ClaudeRunInput): Pr
     const rateLimits: RateLimitEvent[] = [];
     const retries: ApiRetryEvent[] = [];
     const denied: string[] = [];
+    let limit: ClaudeRunOutcome['limit'] = null;
     let stopTree: (() => Promise<void>) | null = null;
     const fail = (problems: string[]) => {
-      if (drift) return;
+      if (drift || limit) return;
       drift = problems;
       ctx.log(`[claude] stopped: configuration drift (${problems.join('; ')})`);
       void stopTree?.();
@@ -82,11 +90,11 @@ export async function runClaude(ctx: JobContext<unknown>, i: ClaudeRunInput): Pr
       platform: inv.platform,
       onStart: (tree) => {
         stopTree = () => tree.stop();
-        if (drift) void tree.stop();
+        if (drift || limit) void tree.stop();
       },
       logLine: (_line, stream) => stream === 'stderr',
       onStdout: (line) => {
-        if (drift) return;
+        if (drift || limit) return;
         for (const ev of parseStreamLine(line)) {
           const s = summarize(ev, { workspace: inv.workspace, platform: inv.platform });
           if (s) ctx.log(s);
@@ -103,7 +111,15 @@ export async function runClaude(ctx: JobContext<unknown>, i: ClaudeRunInput): Pr
           } else if (!init && BEFORE_INIT.has(ev.kind)) {
             return fail([`${ev.kind} before system/init`]);
           } else if (ev.kind === 'result') result = ev;
-          else if (ev.kind === 'rate_limit') rateLimits.push(ev);
+          else if (ev.kind === 'rate_limit') {
+            rateLimits.push(ev);
+            if (ev.status === 'rejected') {
+              limit = { resetsAt: ev.resetsAt, rateLimitType: ev.rateLimitType };
+              ctx.log('[claude] stopped: usage limit reached');
+              void stopTree?.();
+              return;
+            }
+          }
           else if (ev.kind === 'api_retry') retries.push(ev);
           else if (ev.kind === 'permission_denied') denied.push(ev.tool);
         }
@@ -111,9 +127,9 @@ export async function runClaude(ctx: JobContext<unknown>, i: ClaudeRunInput): Pr
     });
     if (drift) throw new ClaudeDriftError(drift);
     if (ctx.signal.aborted) throw new JobError('cancelled');
-    if (!init) throw new ClaudeDriftError([`Claude Code ended (exit code ${exit.code ?? exit.signal ?? 'unknown'}) without reporting its configuration`]);
+    if (!init && !limit) throw new ClaudeDriftError([`Claude Code ended (exit code ${exit.code ?? exit.signal ?? 'unknown'}) without reporting its configuration`]);
     const r = result as ResultEvent | null;
-    return { init, result: r, rateLimits, retries, deniedTools: [...new Set([...denied, ...(r?.deniedTools ?? [])])], exit };
+    return { init, result: r, rateLimits, retries, deniedTools: [...new Set([...denied, ...(r?.deniedTools ?? [])])], limit, exit };
   } finally {
     await files.remove(inv.jobId);
   }

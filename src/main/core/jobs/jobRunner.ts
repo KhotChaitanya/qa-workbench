@@ -33,6 +33,14 @@ export interface JobInfo {
   prompt: JobPrompt | null;
   error: string | null;
   result: unknown;
+  /**
+   * Set while the job is parked (JobWaitError): it ended without finishing, holds no locks and shows as
+   * waiting-for-user until retry() starts a fresh job for it or cancel() ends it. `until` is when a retry
+   * makes sense (ISO), if known.
+   */
+  parked: { message: string; until: string | null } | null;
+  /** The parked job this job retries. */
+  retryOf: string | null;
 }
 
 export type JobEvent =
@@ -69,6 +77,20 @@ export class JobError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'JobError';
+  }
+}
+
+/**
+ * Thrown by a job that cannot go on now but may later (design §3.1: Claude usage limit). The job parks
+ * as waiting-for-user without its locks; retry() re-queues it as a fresh job (FRS §3.4).
+ */
+export class JobWaitError extends JobError {
+  constructor(
+    message: string,
+    readonly until: Date | null = null,
+  ) {
+    super(message);
+    this.name = 'JobWaitError';
   }
 }
 
@@ -124,7 +146,7 @@ export class JobRunner {
   }
 
   /** Queue a job; it starts as soon as its locks are free. Returns the job id. */
-  submit(type: string, project: string | null, params: unknown = {}): string {
+  submit(type: string, project: string | null, params: unknown = {}, retryOf: string | null = null): string {
     if (this.closed) throw new JobError('The app is closing; no new jobs start.');
     const def = this.defs.get(type);
     if (!def) throw new JobError(`Unknown job type "${type}".`);
@@ -132,7 +154,7 @@ export class JobRunner {
     const locks = [...new Set(def.locks(project, params))].sort();
     const id = randomUUID();
     const job: Job = {
-      info: { id, type, project, status: 'queued', locks, createdAt: this.stamp(), startedAt: null, endedAt: null, progress: null, prompt: null, error: null, result: undefined },
+      info: { id, type, project, status: 'queued', locks, createdAt: this.stamp(), startedAt: null, endedAt: null, progress: null, prompt: null, error: null, result: undefined, parked: null, retryOf },
       def,
       params,
       log: [],
@@ -180,10 +202,26 @@ export class JobRunner {
     return true;
   }
 
-  /** Cancel a job: a queued job ends at once; a running job is aborted and ends when it stops. */
+  /**
+   * Starts a parked job again as a fresh job with the same type, project and parameters; the parked one
+   * ends as cancelled. Returns the new job id, or null when the job is not parked.
+   */
+  retry(id: string): string | null {
+    const j = this.jobs.get(id);
+    if (!j?.info.parked) return null;
+    const next = this.submit(j.info.type, j.info.project, j.params, id);
+    this.finish(j, 'cancelled', `Retried as job ${next}`, undefined);
+    return next;
+  }
+
+  /** Cancel a job: a queued or parked job ends at once; a running job is aborted and ends when it stops. */
   cancel(id: string): boolean {
     const j = this.jobs.get(id);
     if (!j || FINISHED.has(j.info.status)) return false;
+    if (j.info.parked) {
+      this.finish(j, 'cancelled', null, undefined);
+      return true;
+    }
     if (j.info.status === 'queued') {
       j.abort.abort();
       this.finish(j, 'cancelled', null, undefined);
@@ -247,17 +285,18 @@ export class JobRunner {
     }
     run.then(
       (result) => this.end(j, null, result),
-      (e: unknown) => this.end(j, e instanceof Error ? e.message : String(e), undefined),
+      (e: unknown) => this.end(j, e instanceof Error ? e.message : String(e), undefined, e instanceof JobWaitError ? e : null),
     );
   }
 
-  private end(j: Job, error: string | null, result: unknown): void {
+  private end(j: Job, error: string | null, result: unknown, wait: JobWaitError | null = null): void {
     for (const l of j.info.locks) this.held.delete(l);
     if (j.pending) {
       j.pending.reject(new JobError('The job ended'));
       j.pending = null;
     }
     if (j.abort.signal.aborted) this.finish(j, 'cancelled', null, undefined);
+    else if (wait) this.park(j, j.masker.mask(wait.message), wait.until);
     else if (error !== null) this.finish(j, 'failed', j.masker.mask(error), undefined);
     else this.finish(j, 'succeeded', null, result);
     this.pump();
@@ -288,11 +327,22 @@ export class JobRunner {
     this.emit({ kind: 'log', jobId: j.info.id, line });
   }
 
+  /** Ends a run without finishing the job: no locks, waiting-for-user, until retry() or cancel(). */
+  private park(j: Job, message: string, until: Date | null): void {
+    j.info.endedAt = this.stamp();
+    j.info.error = null;
+    j.info.prompt = null;
+    j.info.progress = null;
+    j.info.parked = { message, until: until && !Number.isNaN(until.getTime()) ? until.toISOString() : null };
+    this.setStatus(j, 'waiting-for-user');
+  }
+
   private finish(j: Job, status: JobStatus, error: string | null, result: unknown): void {
     j.info.endedAt = this.stamp();
     j.info.error = error;
     j.info.result = result;
     j.info.prompt = null;
+    j.info.parked = null;
     this.setStatus(j, status);
     this.settle.get(j.info.id)?.({ ...j.info });
     this.settle.delete(j.info.id);
