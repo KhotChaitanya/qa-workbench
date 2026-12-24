@@ -9,6 +9,7 @@ import type { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IntakeError, type DocumentIntake } from './core/docs/documentIntake';
 import { SourceError, type SourceSync } from './core/source/sourceSync';
 import type { ClaudeStatus } from './core/ai/claudeStatus';
+import type { AccountRegistry } from './core/accounts/accountRegistry';
 import type { JiraSettings } from './core/jira/jiraSettings';
 import type { WorkbenchSettings } from './core/settings/workbenchSettings';
 import { SCHEMA_VERSION } from './core/schemas';
@@ -58,6 +59,8 @@ export interface Services {
   workbench: WorkbenchSettings;
   /** Jira site, email and token of this machine (F1-06b). */
   jira: JiraSettings;
+  /** Test-account registry (F1-07). */
+  accounts: AccountRegistry;
   /** AI status and AI settings of this machine (F1-06a). */
   ai: ClaudeStatus;
   /** Free space on the data folder's disk (C-13). */
@@ -168,6 +171,11 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
     }
   });
   handle('jira.clear', devOrigin, () => services.jira.clear());
+  handle('accounts.list', devOrigin, (req) => services.accounts.list(req.slug));
+  handle('accounts.add', devOrigin, (req) => services.accounts.add(req.slug, req.expectedHash, req.account));
+  handle('accounts.edit', devOrigin, (req) => services.accounts.edit(req.slug, req.expectedHash, req.alias, { email: req.email, purpose: req.purpose }));
+  handle('accounts.setPassword', devOrigin, (req) => services.accounts.setPassword(req.slug, req.expectedHash, req.alias, req.password));
+  handle('accounts.retire', devOrigin, (req) => services.accounts.retire(req.slug, req.expectedHash, req.alias));
   handle('jira.test', devOrigin, () => services.jira.test());
   handle('app.openReleases', devOrigin, async () => {
     await shell.openExternal(RELEASES_URL);

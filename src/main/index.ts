@@ -25,6 +25,7 @@ import { ReleaseNotes } from './core/releases/releaseNotes';
 import { SOURCE_SYNC_JOB, SourceSync } from './core/source/sourceSync';
 import { ClaudeStatus } from './core/ai/claudeStatus';
 import { JiraSettings } from './core/jira/jiraSettings';
+import { AccountRegistry } from './core/accounts/accountRegistry';
 import { WorkbenchSettings } from './core/settings/workbenchSettings';
 import { FileStore } from './core/fileStore';
 import { SchemaVersionGate } from './core/schemaVersionGate';
@@ -229,6 +230,8 @@ if (!app.requestSingleInstanceLock()) {
     // Settings (F1-06b): workbench.yaml form; Jira site/email in userData/jira.json, token in SecretStore.
     const workbenchSettings = new WorkbenchSettings(currentStore);
     const jiraSettings = new JiraSettings(userStore, secrets);
+    // Test-account registry (F1-07): accounts.yaml on the project queue, passwords in SecretStore.
+    const accounts = new AccountRegistry(currentStore, projectQueue, secrets, reindex);
     jobs.register(SOURCE_SYNC_JOB, sourceSync.job());
     notifyJobs(jobs, notifications, { label: (t) => JOB_LABELS[t] ?? t, quietOnSuccess: new Set([RETENTION_JOB]) });
     let retentionTimer: ReturnType<typeof setTimeout> | undefined;
@@ -262,6 +265,7 @@ if (!app.requestSingleInstanceLock()) {
       ai: aiStatus,
       workbench: workbenchSettings,
       jira: jiraSettings,
+      accounts,
       diskStatus: () => (currentRoot ? diskStatus(currentRoot) : Promise.resolve({ free: null, level: 'ok' as const })),
       projects: new ProjectService(currentStore, projectQueue, { get: () => dataFolder.selectedProject(), set: (s) => dataFolder.setSelectedProject(s) }, reindex),
     });

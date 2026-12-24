@@ -42,6 +42,26 @@ const aiStatus = z.object({
   maxTested: z.string(),
 });
 const slug = z.string().regex(/^[a-z0-9-]{1,40}$/);
+const fileHash = z.string().regex(/^[a-f0-9]{64}$/).nullable();
+const accountAlias = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/);
+const accountsList = z.object({
+  accounts: z.array(
+    z.object({
+      alias: z.string(),
+      email: z.string(),
+      role: z.string(),
+      purpose: z.string().nullable(),
+      testCases: z.array(z.string()),
+      status: z.enum(['proposed', 'approved', 'created', 'active', 'retired', 'rejected']),
+      source: z.enum(['agent', 'manual']),
+      createdAt: z.string(),
+      password: z.enum(['ok', 'missing', 'unreadable', 'none']),
+    }),
+  ),
+  hash: z.string().nullable(),
+  roles: z.array(z.string()),
+});
+const accountResult = z.union([z.object({ ok: z.literal(true), list: accountsList }), z.object({ ok: z.literal(false), conflict: z.boolean(), errors: z.array(z.string()) })]);
 /** app.yaml as a plain object; its shape is checked by the data-file schema in the main process. */
 const appObject = z.record(z.string(), z.unknown());
 const problem = z.object({ path: z.string(), message: z.string() });
@@ -306,6 +326,26 @@ export const ipcSchemas = {
   'jira.test': { request: empty, response: z.union([z.object({ ok: z.literal(true), displayName: z.string().nullable() }), z.object({ ok: z.literal(false), error: z.string() })]) },
   /** Opens the latest GitHub Release page in the browser (FR-17 AC4); the URL is fixed in the main process. */
   'app.openReleases': { request: empty, response: z.object({ ok: z.literal(true) }) },
+  /** Test-account registry of a project (F1-07, FR-13): accounts and whether a password is stored (never the password). */
+  'accounts.list': { request: z.object({ slug }).strict(), response: accountsList },
+  /** Manual account (FR-13 AC5): stored `active`; the password goes to SecretStore only. */
+  'accounts.add': {
+    request: z
+      .object({
+        slug,
+        expectedHash: fileHash,
+        account: z.object({ alias: z.string().max(100).optional(), email: z.string().max(300), role: z.string().max(100), purpose: z.string().max(1000).optional(), password: z.string().max(1000) }).strict(),
+      })
+      .strict(),
+    response: accountResult,
+  },
+  'accounts.edit': {
+    request: z.object({ slug, expectedHash: fileHash, alias: accountAlias, email: z.string().max(300), purpose: z.string().max(1000) }).strict(),
+    response: accountResult,
+  },
+  /** New or re-entered password (FR-13 AC4); write-only. */
+  'accounts.setPassword': { request: z.object({ slug, expectedHash: fileHash, alias: accountAlias, password: z.string().max(1000) }).strict(), response: accountResult },
+  'accounts.retire': { request: z.object({ slug, expectedHash: fileHash, alias: accountAlias }).strict(), response: accountResult },
   /** Projects (F1-01a): every project incl. archived ones, unusable project folders, and the remembered selection. */
   'project.list': {
     request: empty,
