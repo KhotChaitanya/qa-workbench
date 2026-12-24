@@ -189,6 +189,11 @@ export function jobEnv(base: NodeJS.ProcessEnv, o: { platform: NodeJS.Platform; 
     if (v && !(o.platform === 'win32' && Object.keys(env).some((x) => x.toLowerCase() === k.toLowerCase()))) env[k] = v;
   }
   env['CLAUDE_CODE_RETRY_WATCHDOG'] = '1';
+  // F2-02a: S-01's fallback-mode init reported an auto-memory folder under ~/.claude/projects, and no
+  // CLAUDE.md is wanted in any job (TASK.md is the only instruction). Both names are in the 2.1.348
+  // binary; their effect is confirmed by the start gate (memory_paths) on a real run [inferred until then].
+  env['CLAUDE_CODE_DISABLE_AUTO_MEMORY'] = '1';
+  env['CLAUDE_CODE_DISABLE_CLAUDE_MDS'] = '1';
   if (o.runtimeNodeDir) {
     const pathKey = o.platform === 'win32' ? 'Path' : 'PATH';
     const sep = o.platform === 'win32' ? ';' : ':';

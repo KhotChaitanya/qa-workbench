@@ -148,8 +148,8 @@ describe('jobEnv', () => {
       { PATH: '/usr/bin:/bin', HOME: '/Users/qa', USER: 'qa', LANG: 'en_US.UTF-8', TMPDIR: '/tmp/x', HTTPS_PROXY: 'http://proxy:8080', no_proxy: 'localhost', ANTHROPIC_API_KEY: 'sk-x', CLAUDE_CONFIG_DIR: '/evil', NODE_OPTIONS: '--require /evil.js', QAWB_SECRETS_FILE: '/s', JIRA_TOKEN: 't' },
       { platform: 'darwin', runtimeNodeDir: '/rt/node/bin' },
     );
-    expect(env).toEqual({ PATH: '/rt/node/bin:/usr/bin:/bin', HOME: '/Users/qa', USER: 'qa', LANG: 'en_US.UTF-8', TMPDIR: '/tmp/x', HTTPS_PROXY: 'http://proxy:8080', no_proxy: 'localhost', CLAUDE_CODE_RETRY_WATCHDOG: '1' });
-    expect(jobEnv({}, { platform: 'darwin', runtimeNodeDir: '/rt' })).toEqual({ PATH: '/rt', CLAUDE_CODE_RETRY_WATCHDOG: '1' });
+    expect(env).toEqual({ PATH: '/rt/node/bin:/usr/bin:/bin', HOME: '/Users/qa', USER: 'qa', LANG: 'en_US.UTF-8', TMPDIR: '/tmp/x', HTTPS_PROXY: 'http://proxy:8080', no_proxy: 'localhost', CLAUDE_CODE_RETRY_WATCHDOG: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1' });
+    expect(jobEnv({}, { platform: 'darwin', runtimeNodeDir: '/rt' })).toEqual({ PATH: '/rt', CLAUDE_CODE_RETRY_WATCHDOG: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1' });
   });
 
   it('Windows: names matched without case, one proxy entry, Path extended', () => {
