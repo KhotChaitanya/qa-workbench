@@ -12,7 +12,7 @@ files:
 extraResources:
   - from: runtime
     to: runtime
-    filter: ["manifest.json", "pw/package.json", "pw/package-lock.json"]
+    filter: ["manifest.json", "mcp-gate.cjs", "pw/package.json", "pw/package-lock.json"]
 asar: true
 electronFuses:
   runAsNode: false

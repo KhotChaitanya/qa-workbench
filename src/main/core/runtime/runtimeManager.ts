@@ -148,6 +148,11 @@ export class RuntimeManager {
     return path.join(this.o.templateDir, 'pw');
   }
 
+  /** The MCP gate script (F2-01c) shipped with the template; run by the pinned Node. */
+  mcpGateScript(): string {
+    return path.join(this.o.templateDir, 'mcp-gate.cjs');
+  }
+
   /** Paths for a runtime version (default: the one this app pins). */
   async paths(version?: string): Promise<RuntimePaths> {
     const v = version ?? (await this.manifest()).runtimeVersion;

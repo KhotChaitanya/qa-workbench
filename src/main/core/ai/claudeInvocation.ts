@@ -209,16 +209,29 @@ export class InvocationFiles {
     return path.join(this.dir, `${jobId}.settings.json`);
   }
 
+  mcpConfigPath(jobId: string): string {
+    if (!JOB_ID_RE.test(jobId)) throw new InvocationError('invalid job id');
+    return path.join(this.dir, `${jobId}.mcp.json`);
+  }
+
   /** Writes the settings file (0600, folder 0700) atomically; returns its path. */
   async writeSettings(jobId: string, settings: ClaudeSettings): Promise<string> {
-    const file = this.settingsPath(jobId);
+    return this.writeJson(this.settingsPath(jobId), settings);
+  }
+
+  /** Writes the browser job's MCP config (F2-01c) the same way; returns its path. */
+  async writeMcpConfig(jobId: string, config: object): Promise<string> {
+    return this.writeJson(this.mcpConfigPath(jobId), config);
+  }
+
+  private async writeJson(file: string, data: object): Promise<string> {
     await fsp.mkdir(this.dir, { recursive: true, mode: 0o700 });
     await fsp.chmod(this.dir, 0o700).catch(() => undefined);
     const st = await fsp.lstat(this.dir);
     if (!st.isDirectory() || st.isSymbolicLink()) throw new InvocationError(`${this.dir} is not a folder`);
     const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
     try {
-      await fsp.writeFile(tmp, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+      await fsp.writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
       await fsp.rename(tmp, file);
     } catch (e) {
       await fsp.rm(tmp, { force: true });
