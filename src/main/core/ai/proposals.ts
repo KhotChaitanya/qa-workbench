@@ -8,7 +8,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import type { FileStore } from '../fileStore';
-import type { PROPOSAL_TYPES } from '../schemas';
+import type { DataOf, PROPOSAL_TYPES } from '../schemas';
 
 export type ProposalType = (typeof PROPOSAL_TYPES)[number];
 
@@ -109,6 +109,21 @@ export class Proposals {
       }
     }
     return removed;
+  }
+
+  /**
+   * Proposals of one type in a project, oldest first. A folder whose proposal.json is missing, invalid or
+   * names another id or type is left out (temporary .tmp- folders fail the id check); the review (F2-03b) reports such folders.
+   */
+  async list(slug: string, type: ProposalType): Promise<DataOf<'proposal'>[]> {
+    const store = this.store();
+    const dir = store.projectPath(slug, 'proposals', type);
+    const out: DataOf<'proposal'>[] = [];
+    for (const id of await store.listDirs(dir)) {
+      const p = await store.readData('proposal', `${dir}/${id}/${PROPOSAL_FILE}`).catch(() => null);
+      if (p && p.id === id && p.type === type) out.push(p);
+    }
+    return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   }
 
   /** Writes the proposal folder atomically; returns its id, folder (data-root relative) and hash. */

@@ -98,6 +98,22 @@ const releaseView = z.object({
   files: z.array(z.string()),
 });
 export type ReleaseDto = z.infer<typeof releaseView>;
+const jobStatus = z.enum(['queued', 'running', 'waiting-for-user', 'succeeded', 'failed', 'cancelled']);
+const releaseAiKind = z.object({
+  job: z
+    .object({
+      id: z.string(),
+      status: jobStatus,
+      error: z.string().nullable(),
+      parked: z.object({ message: z.string(), until: z.string().nullable() }).nullable(),
+      startedAt: z.string().nullable(),
+      endedAt: z.string().nullable(),
+      log: z.array(z.string()),
+    })
+    .nullable(),
+  pending: z.array(z.object({ id: z.string(), createdAt: z.string(), files: z.array(z.string()), contentHash: z.string() })),
+});
+export type ReleaseAiKindDto = z.infer<typeof releaseAiKind>;
 const docId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
 const qaIdentity = z.object({ name: z.string().trim().min(1).max(200), code: z.string().regex(/^[A-Za-z0-9]{2,8}$/) }).strict();
 const candidateCheck = z.union([
@@ -241,6 +257,26 @@ export const ipcSchemas = {
       .object({ slug, id: docId, status: z.enum(['on-staging', 'released', 'rolled-back']), stagingDeployedOn: isoDay.optional(), confirmPrevious: z.boolean().optional() })
       .strict(),
     response: z.union([z.object({ ok: z.literal(true), release: releaseView, released: z.array(z.string()) }), z.object({ ok: z.literal(false), error: z.string() })]),
+  },
+  /** Release AI jobs and pending proposals per release id (F2-03a, FR-03 US-RN-02). */
+  'releases.ai.status': {
+    request: z.object({ slug }).strict(),
+    response: z.object({ releases: z.record(docId, z.object({ hasDelta: z.boolean(), hasImpact: z.boolean(), delta: releaseAiKind, impact: releaseAiKind })), error: z.string().nullable() }),
+  },
+  /** Starts "extract changes" (delta) or "propose test impact" (impact), or returns the job already active for it. */
+  'releases.ai.start': {
+    request: z.object({ slug, id: docId, kind: z.enum(['delta', 'impact']) }).strict(),
+    response: z.union([z.object({ ok: z.literal(true), jobId: z.string() }), z.object({ ok: z.literal(false), error: z.string() })]),
+  },
+  /** Cancels a release AI job of this project. */
+  'releases.ai.cancel': {
+    request: z.object({ slug, jobId: z.uuid() }).strict(),
+    response: z.object({ ok: z.boolean() }),
+  },
+  /** Starts a parked release AI job (usage limit) again as a fresh job. */
+  'releases.ai.retry': {
+    request: z.object({ slug, jobId: z.uuid() }).strict(),
+    response: z.union([z.object({ ok: z.literal(true), jobId: z.string() }), z.object({ ok: z.literal(false), error: z.string() })]),
   },
   /** Source repository of a project: settings, last pull (commits, changed files, at most 300 listed) and the latest pull job (F1-05a). */
   'source.status': {

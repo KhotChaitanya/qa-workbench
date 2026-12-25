@@ -18,6 +18,7 @@ import { SecretUnavailableError } from './core/secrets/secretStore';
 /** "Check for new release" (FR-17 AC4): a fixed address, never one from the renderer. */
 export const RELEASES_URL = 'https://github.com/KhotChaitanya/qa-workbench/releases/latest';
 import { ReleaseError, type ReleaseNotes } from './core/releases/releaseNotes';
+import { ReleaseAiError, type ReleaseAi } from './core/releases/releaseAi';
 import { MappingError, type SheetMapping } from './core/sheets/sheetMapping';
 import { JobError } from './core/jobs/jobRunner';
 import type { DiskStatus } from './core/retention/diskSpace';
@@ -54,6 +55,8 @@ export interface Services {
   docs: DocumentIntake;
   sheets: SheetMapping;
   releases: ReleaseNotes;
+  /** Release delta and test-impact AI jobs (F2-03a). */
+  releaseAi: ReleaseAi;
   source: SourceSync;
   /** Settings form for workbench.yaml (F1-06b). */
   workbench: WorkbenchSettings;
@@ -132,6 +135,26 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
       return { ok: true as const, ...(await services.releases.setStatus(req)) };
     } catch (e) {
       if (e instanceof ReleaseError) return { ok: false as const, error: e.message };
+      throw e;
+    }
+  });
+  // Release AI (F2-03a): the renderer names a release and a kind; inputs and prompts are built in main.
+  handle('releases.ai.status', devOrigin, (req) => services.releaseAi.status(req.slug));
+  handle('releases.ai.start', devOrigin, async (req) => {
+    try {
+      return { ok: true as const, jobId: await services.releaseAi.start(req.slug, req.id, req.kind) };
+    } catch (e) {
+      if (e instanceof ReleaseAiError || e instanceof ReleaseError || e instanceof JobError) return { ok: false as const, error: e.message };
+      throw e;
+    }
+  });
+  handle('releases.ai.cancel', devOrigin, (req) => ({ ok: services.releaseAi.cancel(req.slug, req.jobId) }));
+  handle('releases.ai.retry', devOrigin, (req) => {
+    try {
+      const jobId = services.releaseAi.retry(req.slug, req.jobId);
+      return jobId ? { ok: true as const, jobId } : { ok: false as const, error: 'This job is not waiting for a retry.' };
+    } catch (e) {
+      if (e instanceof JobError) return { ok: false as const, error: e.message };
       throw e;
     }
   });

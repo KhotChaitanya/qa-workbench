@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { invoke } from './api';
-import type { ReleaseDto } from '../../shared/ipc';
+import type { IpcResponse, ReleaseAiKindDto, ReleaseDto } from '../../shared/ipc';
 
 // Config tab, release notes of the selected project (FR-03 US-RN-01, PRD F-04).
 // One release is on staging at a time: before another goes on staging the QA is told which one will be
 // marked released, and confirms (AC4). Notes received before deployment are "incoming" (AC3).
 type Status = ReleaseDto['status'];
+type AiStatus = IpcResponse<'releases.ai.status'>;
+type AiRelease = AiStatus['releases'][string];
+type AiKind = 'delta' | 'impact';
 const STATUS_LABEL: Record<Status, string> = { incoming: 'incoming', 'on-staging': 'on staging', released: 'released', 'rolled-back': 'rolled back' };
 const errText = (e: unknown) => String(e instanceof Error ? e.message : e);
 
@@ -19,18 +22,29 @@ export function ReleasesPanel({ slug }: { slug: string }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [ai, setAi] = useState<AiStatus | null>(null);
 
+  const loadAi = useCallback(() => invoke('releases.ai.status', { slug }).then(setAi, (e: unknown) => setError(errText(e))), [slug]);
   const refresh = useCallback(async () => {
     try {
       setData(await invoke('releases.list', { slug }));
+      await loadAi();
     } catch (e) {
       setError(errText(e));
     }
-  }, [slug]);
+  }, [slug, loadAi]);
   // A project switch remounts this panel (key={slug}).
   useEffect(() => {
     invoke('releases.list', { slug }).then(setData, (e: unknown) => setError(errText(e)));
-  }, [slug]);
+    void loadAi();
+  }, [slug, loadAi]);
+  // While an AI job is queued or running, refresh every second.
+  const aiBusy = !!ai && Object.values(ai.releases).some((x) => [x.delta, x.impact].some((k) => k.job?.status === 'queued' || k.job?.status === 'running'));
+  useEffect(() => {
+    if (!aiBusy) return;
+    const t = setInterval(() => void loadAi(), 1000);
+    return () => clearInterval(t);
+  }, [aiBusy, loadAi]);
 
   const releases = data?.releases ?? [];
   const onStaging = releases.find((r) => r.status === 'on-staging') ?? null;
@@ -63,7 +77,10 @@ export function ReleasesPanel({ slug }: { slug: string }) {
           </thead>
           <tbody>
             {releases.map((r) => (
-              <ReleaseRow key={r.id} slug={slug} r={r} releases={releases} onStaging={onStaging} onChanged={changed} />
+              <Fragment key={r.id}>
+                <ReleaseRow slug={slug} r={r} releases={releases} onStaging={onStaging} onChanged={changed} />
+                {ai?.releases[r.id] && <AiRow slug={slug} r={r} ai={ai.releases[r.id]!} onChanged={loadAi} />}
+              </Fragment>
             ))}
           </tbody>
         </table>
@@ -150,6 +167,97 @@ function ReleaseRow({ slug, r, releases, onStaging, onChanged }: {
         {error && <p className="error small-text" role="alert">{error}</p>}
       </td>
     </tr>
+  );
+}
+
+const KIND_LABEL: Record<AiKind, string> = { delta: 'Changes', impact: 'Test impact' };
+const JOB_TEXT: Record<string, string> = { queued: 'waiting for the project…', running: 'running…', succeeded: 'done', failed: 'failed', cancelled: 'cancelled' };
+
+// The release's AI tasks (FR-03 US-RN-02): extract the changes (delta.yaml), then, once they are
+// approved, propose the test impact (test-impact.md). Both end as proposals that wait for review.
+function AiRow({ slug, r, ai, onChanged }: { slug: string; r: ReleaseDto; ai: AiRelease; onChanged: () => Promise<void> }) {
+  const [error, setError] = useState<string | null>(null);
+  const busy = (k: ReleaseAiKindDto) => !!k.job && (k.job.status === 'queued' || k.job.status === 'running' || k.job.status === 'waiting-for-user');
+
+  async function act(fn: () => Promise<{ ok: boolean; error?: string }>) {
+    setError(null);
+    try {
+      const res = await fn();
+      if (!res.ok) setError(res.error ?? 'Not possible now.');
+      await onChanged();
+    } catch (e) {
+      setError(errText(e));
+    }
+  }
+  const start = (kind: AiKind) => act(() => invoke('releases.ai.start', { slug, id: r.id, kind }));
+
+  return (
+    <tr className="rel-ai" data-testid={`rel-ai-${r.id}`}>
+      <td colSpan={6}>
+        <div className="rel-ai-actions">
+          <button className="ghost small" onClick={() => void start('delta')} disabled={busy(ai.delta) || r.files.length === 0} data-testid="rel-ai-delta">
+            Extract changes (AI)
+          </button>
+          <button className="ghost small" onClick={() => void start('impact')} disabled={busy(ai.impact) || !ai.hasDelta}
+            title={ai.hasDelta ? undefined : 'Approve the extracted changes first'} data-testid="rel-ai-impact">
+            Propose test impact (AI)
+          </button>
+          <span className="muted small-text">
+            {ai.hasDelta ? 'delta.yaml approved' : 'no approved changes yet'}{ai.hasImpact ? ' · test-impact.md approved' : ''}
+          </span>
+        </div>
+        {(['delta', 'impact'] as const).map((k) => (
+          <AiKindLine key={k} slug={slug} kind={k} st={ai[k]} act={act} />
+        ))}
+        {error && <p className="error small-text" role="alert" data-testid="rel-ai-error">{error}</p>}
+      </td>
+    </tr>
+  );
+}
+
+function AiKindLine({ slug, kind, st, act }: {
+  slug: string;
+  kind: AiKind;
+  st: ReleaseAiKindDto;
+  act: (fn: () => Promise<{ ok: boolean; error?: string }>) => Promise<void>;
+}) {
+  const [showLog, setShowLog] = useState(false);
+  const job = st.job;
+  if (!job && st.pending.length === 0) return null;
+  const parked = job?.status === 'waiting-for-user' ? job.parked : null;
+  return (
+    <div className="rel-ai-line small-text" data-testid={`rel-ai-${kind}-line`}>
+      <strong>{KIND_LABEL[kind]}:</strong>{' '}
+      {job && (
+        <>
+          {parked ? (
+            <span className="warn-text" data-testid={`rel-ai-${kind}-parked`}>
+              {parked.message}{parked.until ? ` (from ${new Date(parked.until).toLocaleString()})` : ''}
+            </span>
+          ) : (
+            <span className={job.status === 'failed' ? 'error' : undefined} data-testid={`rel-ai-${kind}-status`}>
+              {JOB_TEXT[job.status] ?? job.status}{job.status === 'failed' && job.error ? `: ${job.error}` : ''}
+            </span>
+          )}{' '}
+          {parked && (
+            <button className="small" onClick={() => void act(() => invoke('releases.ai.retry', { slug, jobId: job.id }))} data-testid={`rel-ai-${kind}-retry`}>Retry</button>
+          )}{' '}
+          {(job.status === 'queued' || job.status === 'running' || parked) && (
+            <button className="ghost small" onClick={() => void act(() => invoke('releases.ai.cancel', { slug, jobId: job.id }))} data-testid={`rel-ai-${kind}-cancel`}>Cancel</button>
+          )}{' '}
+          {job.log.length > 0 && (
+            <button className="link small-text" onClick={() => setShowLog((v) => !v)}>{showLog ? 'hide log' : 'show log'}</button>
+          )}
+        </>
+      )}
+      {st.pending.length > 0 && (
+        <span className="muted block" data-testid={`rel-ai-${kind}-pending`}>
+          {st.pending.length === 1 ? '1 proposal' : `${st.pending.length} proposals`} waiting for review
+          {' '}(latest {new Date(st.pending.at(-1)!.createdAt).toLocaleString()}: {st.pending.at(-1)!.files.join(', ')})
+        </span>
+      )}
+      {showLog && job && <pre className="src-log" data-testid={`rel-ai-${kind}-log`}>{job.log.join('\n')}</pre>}
+    </div>
   );
 }
 

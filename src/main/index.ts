@@ -22,12 +22,13 @@ import { pickFile, pickFolder, registerIpc } from './ipc';
 import { DocumentIntake } from './core/docs/documentIntake';
 import { SheetMapping } from './core/sheets/sheetMapping';
 import { ReleaseNotes } from './core/releases/releaseNotes';
+import { RELEASE_DELTA_JOB, ReleaseAi, TEST_IMPACT_JOB } from './core/releases/releaseAi';
 import { SOURCE_SYNC_JOB, SourceSync } from './core/source/sourceSync';
 import { ClaudeStatus } from './core/ai/claudeStatus';
 import { JiraSettings } from './core/jira/jiraSettings';
 import { AccountRegistry } from './core/accounts/accountRegistry';
 import { JobWorkspaces } from './core/ai/jobWorkspace';
-import { InvocationFiles } from './core/ai/claudeInvocation';
+import { InvocationFiles, jobEnv } from './core/ai/claudeInvocation';
 import { Proposals } from './core/ai/proposals';
 import { WorkbenchSettings } from './core/settings/workbenchSettings';
 import { FileStore } from './core/fileStore';
@@ -115,7 +116,7 @@ function electronDesktop(): DesktopSink {
 }
 
 // Readable names for job types in notifications; features add theirs as they register jobs.
-const JOB_LABELS: Record<string, string> = { [RUNTIME_INSTALL_JOB]: 'Test runtime install', [RETENTION_JOB]: 'Evidence clean-up', [SOURCE_SYNC_JOB]: 'Source pull' };
+const JOB_LABELS: Record<string, string> = { [RUNTIME_INSTALL_JOB]: 'Test runtime install', [RETENTION_JOB]: 'Evidence clean-up', [SOURCE_SYNC_JOB]: 'Source pull', [RELEASE_DELTA_JOB]: 'Release changes (AI)', [TEST_IMPACT_JOB]: 'Test impact (AI)' };
 
 function spawnIndexWorker(): WorkerPort {
   const child = utilityProcess.fork(path.join(__dirname, 'indexWorker.js'), [], { serviceName: 'QA Workbench Index' });
@@ -242,6 +243,21 @@ if (!app.requestSingleInstanceLock()) {
     // AI proposals (F2-02b): proposals/<type>/<id>/, written to a hidden temp folder and renamed.
     const proposals = new Proposals(currentStore);
     jobs.register(SOURCE_SYNC_JOB, sourceSync.job());
+    // Release notes (F1-04) and their AI tasks (F2-03a): delta and test impact, ending as proposals.
+    const releases = new ReleaseNotes(currentStore, pickFile, projectQueue, reindex);
+    const releaseAi = new ReleaseAi(currentStore, releases, jobs, proposals, {
+      store: currentStore,
+      workspaces: jobWorkspaces,
+      proposals,
+      baseline: (ctx, slug) => sourceSync.baseline(ctx, slug),
+      aiStatus: (refresh) => aiStatus.status(refresh),
+      files: new InvocationFiles(app.getPath('userData')),
+      platform: process.platform,
+      home: app.getPath('home'),
+      userData: app.getPath('userData'),
+      env: () => jobEnv(process.env, { platform: process.platform }),
+    });
+    releaseAi.register();
     notifyJobs(jobs, notifications, { label: (t) => JOB_LABELS[t] ?? t, quietOnSuccess: new Set([RETENTION_JOB]) });
     let retentionTimer: ReturnType<typeof setTimeout> | undefined;
     afterOpen = (root) => {
@@ -284,7 +300,8 @@ if (!app.requestSingleInstanceLock()) {
       notifications,
       docs: new DocumentIntake(currentStore, pickFile, projectQueue, reindex),
       sheets: new SheetMapping(currentStore, projectQueue, reindex),
-      releases: new ReleaseNotes(currentStore, pickFile, projectQueue, reindex),
+      releases,
+      releaseAi,
       source: sourceSync,
       ai: aiStatus,
       workbench: workbenchSettings,
