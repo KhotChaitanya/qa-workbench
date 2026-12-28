@@ -6,6 +6,7 @@ import { DiskBanner } from './DiskBanner';
 import { ProjectSelector, ProjectsPage, type ProjectList } from './Projects';
 import { DataFolderSetup, DataFolderWarnings, ReadOnlyBanner } from './DataFolderSetup';
 import { SettingsPage } from './Settings';
+import { TestCasesPanel } from './TestCases';
 import type { DataFolderStatusDto, IpcResponse } from '../../shared/ipc';
 
 // Tabs from design §1. Each becomes a feature module in later tasks.
@@ -112,6 +113,8 @@ export function App() {
         <h1 className="page-title">{tab}</h1>
         {tab === 'Config' && projects ? (
           <ProjectsPage list={projects} onChanged={refreshProjects} adding={adding} onAddDone={() => setAdding(false)} />
+        ) : tab === 'Test Design' && projects ? (
+          projects.selected ? <TestCasesPanel key={projects.selected} slug={projects.selected} /> : <p className="muted">Select a project first.</p>
         ) : tab === 'Settings' ? (
           <SettingsPage />
         ) : (

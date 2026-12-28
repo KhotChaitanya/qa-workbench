@@ -24,6 +24,7 @@ import { SheetMapping } from './core/sheets/sheetMapping';
 import { ReleaseNotes } from './core/releases/releaseNotes';
 import { RELEASE_DELTA_JOB, ReleaseAi, TEST_IMPACT_JOB } from './core/releases/releaseAi';
 import { ReleaseReview } from './core/releases/releaseReview';
+import { TestCaseStore } from './core/testCases/testCaseStore';
 import { SOURCE_SYNC_JOB, SourceSync } from './core/source/sourceSync';
 import { ClaudeStatus } from './core/ai/claudeStatus';
 import { JiraSettings } from './core/jira/jiraSettings';
@@ -311,6 +312,7 @@ if (!app.requestSingleInstanceLock()) {
       releases,
       releaseAi,
       releaseReview,
+      testCases: new TestCaseStore(currentStore, projectQueue, approvals, reindex),
       source: sourceSync,
       ai: aiStatus,
       workbench: workbenchSettings,

@@ -20,6 +20,7 @@ export const RELEASES_URL = 'https://github.com/KhotChaitanya/qa-workbench/relea
 import { ReleaseError, type ReleaseNotes } from './core/releases/releaseNotes';
 import { ReleaseAiError, type ReleaseAi } from './core/releases/releaseAi';
 import { ReviewError, type ReleaseReview } from './core/releases/releaseReview';
+import type { TestCaseStore } from './core/testCases/testCaseStore';
 import { MappingError, type SheetMapping } from './core/sheets/sheetMapping';
 import { JobError } from './core/jobs/jobRunner';
 import type { DiskStatus } from './core/retention/diskSpace';
@@ -60,6 +61,8 @@ export interface Services {
   releaseAi: ReleaseAi;
   /** Approve or reject release proposals (F2-03b). */
   releaseReview: ReleaseReview;
+  /** Test cases and their lifecycle (F2-04a). */
+  testCases: TestCaseStore;
   source: SourceSync;
   /** Settings form for workbench.yaml (F1-06b). */
   workbench: WorkbenchSettings;
@@ -169,6 +172,14 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
       if (e instanceof ReviewError) return { ok: false as const, error: e.message };
       throw e;
     }
+  });
+  // Test cases (F2-04a): the approver is the QA identity in Settings, never sent by the renderer.
+  handle('testCases.list', devOrigin, (req) => services.testCases.list(req.slug));
+  handle('testCases.transition', devOrigin, async (req) => {
+    const by = await services.workbench.get().then((w) => w.form.qaIdentity.name, () => '');
+    const r = await services.testCases.transition(req.slug, { id: req.id, to: req.to, expectedHash: req.expectedHash, by, ...(req.note !== undefined ? { note: req.note } : {}) });
+    if (r.ok) return r;
+    return { ok: false as const, conflict: r.conflict, error: r.conflict ? 'This test case changed since the list was loaded. Refresh and try again.' : r.error };
   });
   handle('releases.review.decide', devOrigin, async (req) => {
     const r = await services.releaseReview.decide(req.slug, { kind: req.kind, proposalId: req.proposalId, contentHash: req.contentHash, decision: req.decision, ...(req.note !== undefined ? { note: req.note } : {}) });

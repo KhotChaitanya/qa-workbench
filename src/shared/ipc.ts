@@ -98,6 +98,7 @@ const releaseView = z.object({
   files: z.array(z.string()),
 });
 export type ReleaseDto = z.infer<typeof releaseView>;
+const caseStatus = z.enum(['draft', 'approved', 'automated', 'stale', 'retired']);
 const jobStatus = z.enum(['queued', 'running', 'waiting-for-user', 'succeeded', 'failed', 'cancelled']);
 const releaseAiKind = z.object({
   job: z
@@ -305,6 +306,36 @@ export const ipcSchemas = {
       .object({ slug, kind: z.enum(['delta', 'impact']), proposalId: docId, contentHash: z.string().regex(/^[0-9a-f]{64}$/), decision: z.enum(['approved', 'rejected']), note: z.string().max(2000).optional() })
       .strict(),
     response: z.union([z.object({ ok: z.literal(true) }), z.object({ ok: z.literal(false), conflict: z.boolean(), error: z.string() })]),
+  },
+  /** Test cases of a project (F2-04a): valid cases by id, with the hash a status change quotes back, and unusable files. */
+  'testCases.list': {
+    request: z.object({ slug }).strict(),
+    response: z.object({
+      cases: z.array(
+        z.object({
+          id: z.string(),
+          title: z.string(),
+          module: z.string(),
+          priority: z.enum(['P1', 'P2', 'P3', 'P4']),
+          status: caseStatus,
+          platforms: z.array(z.enum(['web', 'android'])),
+          role: z.string().nullable(),
+          tags: z.array(z.string()),
+          requirementRefs: z.array(z.string()),
+          releaseRefs: z.array(z.string()),
+          needsHuman: z.boolean(),
+          hash: z.string(),
+        }),
+      ),
+      problems: z.array(z.object({ file: z.string(), error: z.string() })),
+    }),
+  },
+  /** QA status change (FR-06 US-TD-02 AC3): approve, back to draft, retire; restore is retired -> draft. automated/stale are set by the app. */
+  'testCases.transition': {
+    request: z
+      .object({ slug, id: z.string().regex(/^TC-[A-Z0-9]+-[A-Z0-9]+-[0-9]{3,}$/), to: z.enum(['approved', 'draft', 'retired']), expectedHash: z.string().regex(/^[0-9a-f]{64}$/), note: z.string().max(1000).optional() })
+      .strict(),
+    response: z.union([z.object({ ok: z.literal(true), hash: z.string() }), z.object({ ok: z.literal(false), conflict: z.boolean(), error: z.string() })]),
   },
   /** Source repository of a project: settings, last pull (commits, changed files, at most 300 listed) and the latest pull job (F1-05a). */
   'source.status': {

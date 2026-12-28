@@ -307,3 +307,25 @@ label.check input { margin-top: 2px; }
 .rel-review-text { max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; margin: 6px 0; padding: 6px 8px; border-radius: 4px; background: rgba(127, 127, 127, 0.08); }
 .rel-review .actions { display: flex; gap: 6px; margin-top: 6px; }
 .rel-ai-proposal { white-space: nowrap; }
+
+/* Test cases (F2-04a) */
+.tc-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 8px 0; }
+.tc-filters .chip { cursor: pointer; padding: 3px 10px; }
+.tc-filters .chip.active { color: var(--text); border-color: var(--accent); background: var(--accent-dim); }
+.tc-search { margin-left: auto; min-width: 220px; }
+.badge.approved { border-color: var(--accent); color: var(--accent); }
+.badge.automated { border-color: var(--accent-2); color: var(--accent-2); }
+.badge.stale { border-color: var(--warn); color: var(--warn); }
+.tc-table tr.tc-retired td { opacity: 0.6; }
+.tc-table .doc-actions { flex-wrap: nowrap; }
+.tc-table td.row-end { white-space: nowrap; }
+.tc-table th:nth-child(1) { width: 17%; }
+.tc-table th:nth-child(2) { width: 18%; }
+.tc-table th:nth-child(3) { width: 9%; }
+.tc-table th:nth-child(4) { width: 7%; }
+.tc-table th:nth-child(5) { width: 9%; }
+.tc-table th:nth-child(6) { width: 10%; }
+.tc-table .badge { white-space: nowrap; }
+.tc-table td .badge { margin-left: 6px; }
+.tc-table td:nth-child(6) .badge { margin-left: 0; }
+.tc-table td.row-end .error { white-space: normal; max-width: 320px; margin-left: auto; }
