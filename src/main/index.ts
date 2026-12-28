@@ -23,6 +23,7 @@ import { DocumentIntake } from './core/docs/documentIntake';
 import { SheetMapping } from './core/sheets/sheetMapping';
 import { ReleaseNotes } from './core/releases/releaseNotes';
 import { RELEASE_DELTA_JOB, ReleaseAi, TEST_IMPACT_JOB } from './core/releases/releaseAi';
+import { ReleaseReview } from './core/releases/releaseReview';
 import { SOURCE_SYNC_JOB, SourceSync } from './core/source/sourceSync';
 import { ClaudeStatus } from './core/ai/claudeStatus';
 import { JiraSettings } from './core/jira/jiraSettings';
@@ -258,6 +259,13 @@ if (!app.requestSingleInstanceLock()) {
       env: () => jobEnv(process.env, { platform: process.platform }),
     });
     releaseAi.register();
+    // Release proposal review (F2-03b): journaled approvals; the approver is the QA identity in Settings.
+    const releaseReview = new ReleaseReview(currentStore, approvals, () =>
+      workbenchSettings.get().then(
+        (w) => w.form.qaIdentity.name,
+        () => null,
+      ),
+    );
     notifyJobs(jobs, notifications, { label: (t) => JOB_LABELS[t] ?? t, quietOnSuccess: new Set([RETENTION_JOB]) });
     let retentionTimer: ReturnType<typeof setTimeout> | undefined;
     afterOpen = (root) => {
@@ -302,6 +310,7 @@ if (!app.requestSingleInstanceLock()) {
       sheets: new SheetMapping(currentStore, projectQueue, reindex),
       releases,
       releaseAi,
+      releaseReview,
       source: sourceSync,
       ai: aiStatus,
       workbench: workbenchSettings,

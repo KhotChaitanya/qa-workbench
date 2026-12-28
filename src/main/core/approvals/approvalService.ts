@@ -14,10 +14,29 @@ import type { DataOf } from '../schemas';
 import { ConflictError, currentHash, hashText, projectRelPath, validateText, type ProjectQueue } from './projectQueue';
 import { isValidSlug } from '../../security/policy';
 
-/** Folders an approval may write [inferred]: wider than the editor's, never source/, .approvals/, app.yaml, accounts.yaml. */
-export const APPROVAL_TARGETS = [/^test-cases\/[^/]+\.yaml$/, /^tests\/.+/, /^knowledge\/.+/, /^proposals\/.+/, /^release-notes\/[^/]+\/delta\.yaml$/];
+/**
+ * Folders an approval may write [inferred]: wider than the editor's, never source/, .approvals/, app.yaml,
+ * accounts.yaml. Release review (F2-03b): the approved delta.yaml / test-impact.md of a release folder
+ * (also while it is incoming) and the release manifest (its `review` field).
+ */
+export const APPROVAL_TARGETS = [
+  /^test-cases\/[^/]+\.yaml$/,
+  /^tests\/.+/,
+  /^knowledge\/.+/,
+  /^proposals\/.+/,
+  /^release-notes\/(?:_incoming\/)?(?!_incoming\/)[^/]+\/(?:delta\.yaml|test-impact\.md)$/,
+  /^release-notes\/manifest\.yaml$/,
+];
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+/** Thrown by a request's `files` builder to refuse the approval with a message (no conflict). */
+export class ApprovalRefused extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ApprovalRefused';
+  }
+}
 
 export interface ApprovalFileInput {
   /** Relative to the project folder. */
@@ -36,7 +55,12 @@ export interface ApprovalRequest {
   decision: 'approved' | 'rejected';
   by: string;
   note?: string;
-  files: ApprovalFileInput[];
+  /**
+   * The files to place, or a builder that runs INSIDE the project queue, so files derived from current
+   * data (manifest, other proposals' status) are read right before the write. The builder may throw
+   * ConflictError (reported as a conflict) or ApprovalRefused (reported as an error).
+   */
+  files: ApprovalFileInput[] | (() => Promise<ApprovalFileInput[]>);
   /** Extra check inside the queue (e.g. the proposal's own hash); throw ConflictError to refuse. */
   verify?: () => Promise<void>;
 }
@@ -75,9 +99,17 @@ export class ApprovalService {
       if ((await currentHash(store, journalPath)) !== null) return { ok: false, errors: [`approval ${req.approvalId} was already recorded`] };
 
       // 1. checks, inside the queue
+      let files: ApprovalFileInput[];
+      try {
+        files = typeof req.files === 'function' ? await req.files() : req.files;
+      } catch (e) {
+        if (e instanceof ConflictError) return { ok: false, conflict: { to: e.relPath, expected: e.expected, actual: e.actual } };
+        if (e instanceof ApprovalRefused) return { ok: false, errors: [e.message] };
+        throw e;
+      }
       const targets: { rel: string; full: string; text: string; sha: string }[] = [];
       const errors: string[] = [];
-      for (const f of req.files) {
+      for (const f of files) {
         let full: string;
         try {
           full = projectRelPath(project, f.to, APPROVAL_TARGETS);
@@ -94,7 +126,7 @@ export class ApprovalService {
         await req.verify?.();
         for (const [i, t] of targets.entries()) {
           const actual = await currentHash(store, t.full);
-          if (actual !== req.files[i]!.expectedHash) throw new ConflictError(t.rel, req.files[i]!.expectedHash, actual);
+          if (actual !== files[i]!.expectedHash) throw new ConflictError(t.rel, files[i]!.expectedHash, actual);
         }
       } catch (e) {
         if (e instanceof ConflictError) return { ok: false, conflict: { to: e.relPath, expected: e.expected, actual: e.actual } };

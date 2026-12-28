@@ -19,6 +19,7 @@ import { SecretUnavailableError } from './core/secrets/secretStore';
 export const RELEASES_URL = 'https://github.com/KhotChaitanya/qa-workbench/releases/latest';
 import { ReleaseError, type ReleaseNotes } from './core/releases/releaseNotes';
 import { ReleaseAiError, type ReleaseAi } from './core/releases/releaseAi';
+import { ReviewError, type ReleaseReview } from './core/releases/releaseReview';
 import { MappingError, type SheetMapping } from './core/sheets/sheetMapping';
 import { JobError } from './core/jobs/jobRunner';
 import type { DiskStatus } from './core/retention/diskSpace';
@@ -57,6 +58,8 @@ export interface Services {
   releases: ReleaseNotes;
   /** Release delta and test-impact AI jobs (F2-03a). */
   releaseAi: ReleaseAi;
+  /** Approve or reject release proposals (F2-03b). */
+  releaseReview: ReleaseReview;
   source: SourceSync;
   /** Settings form for workbench.yaml (F1-06b). */
   workbench: WorkbenchSettings;
@@ -157,6 +160,20 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
       if (e instanceof JobError) return { ok: false as const, error: e.message };
       throw e;
     }
+  });
+  // Release proposal review (F2-03b): the file to place is read in main from the proposal folder, never sent by the renderer.
+  handle('releases.review.view', devOrigin, async (req) => {
+    try {
+      return { ok: true as const, ...(await services.releaseReview.view(req.slug, req.kind, req.proposalId)) };
+    } catch (e) {
+      if (e instanceof ReviewError) return { ok: false as const, error: e.message };
+      throw e;
+    }
+  });
+  handle('releases.review.decide', devOrigin, async (req) => {
+    const r = await services.releaseReview.decide(req.slug, { kind: req.kind, proposalId: req.proposalId, contentHash: req.contentHash, decision: req.decision, ...(req.note !== undefined ? { note: req.note } : {}) });
+    if (r.ok) return { ok: true as const };
+    return { ok: false as const, conflict: r.conflict, error: r.conflict ? 'This proposal changed since you opened it. Reload to see the current version.' : r.error };
   });
   // Source sync (F1-05a): runs as a job under the project lock; the renderer names no path or URL.
   handle('source.status', devOrigin, async (req) => {

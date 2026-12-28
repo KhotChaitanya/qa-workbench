@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FileStore } from '../fileStore';
-import { ApprovalService, type ApprovalRequest } from './approvalService';
-import { hashText, ProjectQueue } from './projectQueue';
+import { ApprovalRefused, ApprovalService, type ApprovalFileInput, type ApprovalRequest } from './approvalService';
+import { ConflictError, hashText, ProjectQueue } from './projectQueue';
 import { approvalFixture, FILES, PROPOSAL_NEW, PROPOSAL_OLD, SPEC, TC_NEW, TC_OLD } from './__fixtures__/approvalFixture';
 
 const repo = path.resolve(__dirname, '../../../..');
@@ -51,6 +51,30 @@ describe('apply', () => {
     expect(applied).toEqual(['demo']);
   });
 
+  it('a files builder runs inside the queue, after the tasks queued before it', async () => {
+    const queue = new ProjectQueue();
+    const s = new ApprovalService(queue, () => new FileStore(root));
+    const files = request().files as ApprovalFileInput[];
+    let release!: () => void;
+    void queue.run('demo', () => new Promise<void>((r) => (release = r)));
+    let built = false;
+    const r = s.apply('demo', request({ files: async () => ((built = true), files) }));
+    await new Promise((x) => setTimeout(x, 20));
+    expect(built).toBe(false);
+    release();
+    expect(await r).toEqual({ ok: true });
+    expect(built).toBe(true);
+    await allNew();
+  });
+
+  it('a files builder refuses with ApprovalRefused (error) or ConflictError (conflict); nothing is written', async () => {
+    expect(await svc.apply('demo', request({ files: () => Promise.reject(new ApprovalRefused('not now')) }))).toEqual({ ok: false, errors: ['not now'] });
+    expect(await svc.apply('demo', request({ files: () => Promise.reject(new ConflictError('x/y', 'a', 'b')) }))).toEqual({ ok: false, conflict: { to: 'x/y', expected: 'a', actual: 'b' } });
+    await expect(svc.apply('demo', request({ files: () => Promise.reject(new Error('disk')) }))).rejects.toThrow('disk');
+    await allOld();
+    expect(await exists('.approvals')).toBe(false);
+  });
+
   it('a file changed since review is a conflict: nothing is staged, written or journaled', async () => {
     await fs.writeFile(P(FILES.testCase), TC_OLD.replace('Login works', 'Login works (edited)'));
     const r = await svc.apply('demo', request());
@@ -71,7 +95,8 @@ describe('apply', () => {
     expect(bad.ok === false && 'errors' in bad && bad.errors).toHaveLength(3);
     const invalid = await svc.apply('demo', request({ files: [{ to: FILES.testCase, text: 'schemaVersion: 1\nid: TC-DEMO-LOGIN-001\n', expectedHash: hashText(TC_OLD) }] }));
     expect(invalid.ok === false && 'errors' in invalid && invalid.errors.join()).toMatch(/missing field/);
-    const dup = await svc.apply('demo', request({ files: [request().files[0]!, request().files[0]!] }));
+    const first = (request().files as ApprovalFileInput[])[0]!;
+    const dup = await svc.apply('demo', request({ files: [first, first] }));
     expect(dup.ok === false && 'errors' in dup && dup.errors).toEqual(['the same file is listed twice']);
     await allOld();
     expect(await svc.apply('demo', request())).toEqual({ ok: true });

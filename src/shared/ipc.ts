@@ -278,6 +278,34 @@ export const ipcSchemas = {
     request: z.object({ slug, jobId: z.uuid() }).strict(),
     response: z.union([z.object({ ok: z.literal(true), jobId: z.string() }), z.object({ ok: z.literal(false), error: z.string() })]),
   },
+  /** One release proposal for review: its file, whether it is intact, and the version approved now (F2-03b). */
+  'releases.review.view': {
+    request: z.object({ slug, kind: z.enum(['delta', 'impact']), proposalId: docId }).strict(),
+    response: z.union([
+      z.object({
+        ok: z.literal(true),
+        id: z.string(),
+        kind: z.enum(['delta', 'impact']),
+        releaseId: z.string(),
+        releaseLabel: z.string(),
+        createdAt: z.string(),
+        status: z.enum(['pending-approval', 'approved', 'rejected', 'superseded']),
+        contentHash: z.string(),
+        file: z.string(),
+        text: z.string(),
+        intact: z.boolean(),
+        approvedText: z.string().nullable(),
+      }),
+      z.object({ ok: z.literal(false), error: z.string() }),
+    ]),
+  },
+  /** Approve or reject a release proposal; contentHash is the one shown to the QA ("changed since proposal"). */
+  'releases.review.decide': {
+    request: z
+      .object({ slug, kind: z.enum(['delta', 'impact']), proposalId: docId, contentHash: z.string().regex(/^[0-9a-f]{64}$/), decision: z.enum(['approved', 'rejected']), note: z.string().max(2000).optional() })
+      .strict(),
+    response: z.union([z.object({ ok: z.literal(true) }), z.object({ ok: z.literal(false), conflict: z.boolean(), error: z.string() })]),
+  },
   /** Source repository of a project: settings, last pull (commits, changed files, at most 300 listed) and the latest pull job (F1-05a). */
   'source.status': {
     request: z.object({ slug }).strict(),

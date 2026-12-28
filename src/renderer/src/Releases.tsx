@@ -9,6 +9,7 @@ type Status = ReleaseDto['status'];
 type AiStatus = IpcResponse<'releases.ai.status'>;
 type AiRelease = AiStatus['releases'][string];
 type AiKind = 'delta' | 'impact';
+type ReviewView = Extract<IpcResponse<'releases.review.view'>, { ok: true }>;
 const STATUS_LABEL: Record<Status, string> = { incoming: 'incoming', 'on-staging': 'on staging', released: 'released', 'rolled-back': 'rolled back' };
 const errText = (e: unknown) => String(e instanceof Error ? e.message : e);
 
@@ -207,7 +208,7 @@ function AiRow({ slug, r, ai, onChanged }: { slug: string; r: ReleaseDto; ai: Ai
           </span>
         </div>
         {(['delta', 'impact'] as const).map((k) => (
-          <AiKindLine key={k} slug={slug} kind={k} st={ai[k]} act={act} />
+          <AiKindLine key={k} slug={slug} kind={k} st={ai[k]} act={act} staleImpact={k === 'delta' && ai.hasImpact} onReviewed={onChanged} />
         ))}
         {error && <p className="error small-text" role="alert" data-testid="rel-ai-error">{error}</p>}
       </td>
@@ -215,15 +216,20 @@ function AiRow({ slug, r, ai, onChanged }: { slug: string; r: ReleaseDto; ai: Ai
   );
 }
 
-function AiKindLine({ slug, kind, st, act }: {
+function AiKindLine({ slug, kind, st, act, staleImpact, onReviewed }: {
   slug: string;
   kind: AiKind;
   st: ReleaseAiKindDto;
   act: (fn: () => Promise<{ ok: boolean; error?: string }>) => Promise<void>;
+  /** Approving new changes leaves the approved test impact based on the old ones. */
+  staleImpact: boolean;
+  onReviewed: () => Promise<void>;
 }) {
   const [showLog, setShowLog] = useState(false);
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
   const job = st.job;
-  if (!job && st.pending.length === 0) return null;
+  if (!job && st.pending.length === 0 && !done) return null;
   const parked = job?.status === 'waiting-for-user' ? job.parked : null;
   return (
     <div className="rel-ai-line small-text" data-testid={`rel-ai-${kind}-line`}>
@@ -252,11 +258,106 @@ function AiKindLine({ slug, kind, st, act }: {
       )}
       {st.pending.length > 0 && (
         <span className="muted block" data-testid={`rel-ai-${kind}-pending`}>
-          {st.pending.length === 1 ? '1 proposal' : `${st.pending.length} proposals`} waiting for review
-          {' '}(latest {new Date(st.pending.at(-1)!.createdAt).toLocaleString()}: {st.pending.at(-1)!.files.join(', ')})
+          {st.pending.length === 1 ? '1 proposal' : `${st.pending.length} proposals`} waiting for review:
+          {st.pending.map((p) => (
+            <span key={p.id} className="rel-ai-proposal">
+              {' '}{new Date(p.createdAt).toLocaleString()}{' '}
+              <button className="small" onClick={() => (setDone(null), setReviewing(p.id))} disabled={reviewing === p.id} data-testid={`rel-ai-${kind}-review`}>Review</button>
+            </span>
+          ))}
         </span>
       )}
+      {done && <span className="note ok block" role="status" data-testid={`rel-ai-${kind}-done`}>{done}</span>}
       {showLog && job && <pre className="src-log" data-testid={`rel-ai-${kind}-log`}>{job.log.join('\n')}</pre>}
+      {reviewing && (
+        <ReviewBox key={reviewing} slug={slug} kind={kind} proposalId={reviewing} staleImpact={staleImpact} onClose={() => setReviewing(null)}
+          onDone={async (msg) => (setReviewing(null), setDone(msg), await onReviewed())} />
+      )}
+    </div>
+  );
+}
+
+// Review of one release proposal (F2-03b, FRS §3.6): the QA reads the file, may compare it with the
+// version approved now, and approves or rejects it. The decision quotes the hash that was shown.
+function ReviewBox({ slug, kind, proposalId, staleImpact, onClose, onDone }: {
+  slug: string;
+  kind: AiKind;
+  proposalId: string;
+  staleImpact: boolean;
+  onClose: () => void;
+  onDone: (msg: string) => Promise<void>;
+}) {
+  const [view, setView] = useState<ReviewView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [showApproved, setShowApproved] = useState(false);
+
+  // State is set only in the callbacks (no synchronous setState in the effect).
+  const fetchView = useCallback(
+    () => invoke('releases.review.view', { slug, kind, proposalId }).then((r) => (r.ok ? setView(r) : setError(r.error)), (e: unknown) => setError(errText(e))),
+    [slug, kind, proposalId],
+  );
+  useEffect(() => void fetchView(), [fetchView]);
+  const reload = () => (setError(null), void fetchView());
+
+  async function decide(decision: 'approved' | 'rejected') {
+    if (!view) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await invoke('releases.review.decide', { slug, kind, proposalId, contentHash: view.contentHash, decision, ...(note.trim() ? { note } : {}) });
+      if (!r.ok) return setError(r.error);
+      await onDone(decision === 'approved' ? `${view.file} approved and placed in the release folder.` : 'Proposal rejected.');
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const pending = view?.status === 'pending-approval';
+  return (
+    <div className="rel-review" data-testid="rel-review">
+      {!view && !error && <p className="muted small-text">Loading…</p>}
+      {view && (
+        <>
+          <p className="small-text">
+            <strong>{view.file}</strong> proposed for <strong>{view.releaseLabel}</strong> on {new Date(view.createdAt).toLocaleString()}
+            {!pending && <span className="muted"> · {view.status}</span>}
+          </p>
+          {!view.intact && (
+            <p className="error small-text" role="alert" data-testid="rel-review-damaged">This proposal was changed after the AI job wrote it. It can only be rejected.</p>
+          )}
+          <pre className="rel-review-text" data-testid="rel-review-text">{view.text}</pre>
+          {view.approvedText !== null && (
+            <>
+              <button className="link small-text" onClick={() => setShowApproved((v) => !v)} data-testid="rel-review-compare">
+                {showApproved ? 'hide the version approved now' : 'show the version approved now (it will be replaced)'}
+              </button>
+              {showApproved && <pre className="rel-review-text muted" data-testid="rel-review-approved">{view.approvedText}</pre>}
+            </>
+          )}
+          {kind === 'delta' && staleImpact && pending && (
+            <p className="note warn-text small-text" data-testid="rel-review-stale">The approved test-impact.md was made from the changes approved now. After approving these, propose the test impact again.</p>
+          )}
+          {pending && (
+            <label className="field"><span className="label">Note <span className="hint">optional, kept with the decision</span></span>
+              <input value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} data-testid="rel-review-note" /></label>
+          )}
+        </>
+      )}
+      {error && <p className="error small-text" role="alert" data-testid="rel-review-error">{error}</p>}
+      <div className="actions">
+        {pending && (
+          <>
+            <button className="primary small" onClick={() => void decide('approved')} disabled={busy || !view.intact} data-testid="rel-review-approve">Approve</button>
+            <button className="small" onClick={() => void decide('rejected')} disabled={busy} data-testid="rel-review-reject">Reject</button>
+          </>
+        )}
+        {error && <button className="ghost small" onClick={reload} disabled={busy} data-testid="rel-review-reload">Reload</button>}
+        <button className="ghost small" onClick={onClose} disabled={busy} data-testid="rel-review-close">Close</button>
+      </div>
     </div>
   );
 }
