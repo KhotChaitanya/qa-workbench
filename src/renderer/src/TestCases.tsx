@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { invoke } from './api';
+import { TestCaseEditor } from './TestCaseEditor';
 import type { IpcResponse } from '../../shared/ipc';
 
 // Test Design tab, test cases of the selected project (FR-06 US-TD-02 AC2-AC3, PRD F-03).
@@ -27,6 +28,8 @@ export function TestCasesPanel({ slug }: { slug: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState<Status | 'all'>('all');
   const [query, setQuery] = useState('');
+  /** undefined: no editor; null: a new case; a string: that case. */
+  const [editing, setEditing] = useState<string | null | undefined>(undefined);
 
   const load = useCallback(() => invoke('testCases.list', { slug }).then(setData, (e: unknown) => setError(errText(e))), [slug]);
   useEffect(() => void load(), [load]);
@@ -44,8 +47,15 @@ export function TestCasesPanel({ slug }: { slug: string }) {
     <section className="panel test-cases" aria-label="Test cases" data-testid="test-cases">
       <div className="doc-head">
         <h2>Test cases</h2>
-        <button className="ghost small" onClick={() => (setNotice(null), setError(null), void load())} data-testid="tc-refresh">Refresh</button>
+        <span className="row-actions">
+          {editing === undefined && <button className="small" onClick={() => (setNotice(null), setEditing(null))} data-testid="tc-new">New test case</button>}
+          <button className="ghost small" onClick={() => (setNotice(null), setError(null), void load())} data-testid="tc-refresh">Refresh</button>
+        </span>
       </div>
+      {editing !== undefined && (
+        <TestCaseEditor key={editing ?? 'new'} slug={slug} id={editing} modules={[...new Set(cases.map((c) => c.module))].sort()}
+          onClose={() => setEditing(undefined)} onSaved={async (msg) => (setEditing(undefined), await changed(msg))} />
+      )}
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p className="note ok" role="status" data-testid="tc-notice">{notice}</p>}
       {data && data.problems.length > 0 && (
@@ -55,7 +65,7 @@ export function TestCasesPanel({ slug }: { slug: string }) {
         </div>
       )}
       {data && cases.length === 0 && (
-        <p className="muted small-text" data-testid="tc-empty">No test cases yet. They come from AI suggestions, Excel import or the test-case editor.</p>
+        <p className="muted small-text" data-testid="tc-empty">No test cases yet. Create one with “New test case”; AI suggestions and Excel import come later.</p>
       )}
       {cases.length > 0 && (
         <>
@@ -73,7 +83,7 @@ export function TestCasesPanel({ slug }: { slug: string }) {
             </thead>
             <tbody>
               {/* Keyed by hash too: a changed file gives a fresh row (no stale error or open confirmation). */}
-              {shown.map((c) => <CaseRow key={`${c.id}:${c.hash}`} slug={slug} c={c} onChanged={changed} />)}
+              {shown.map((c) => <CaseRow key={`${c.id}:${c.hash}`} slug={slug} c={c} onChanged={changed} onEdit={() => (setNotice(null), setEditing(c.id))} editing={editing === c.id} />)}
             </tbody>
           </table>
           {shown.length === 0 && <p className="muted small-text">No test case matches.</p>}
@@ -83,7 +93,7 @@ export function TestCasesPanel({ slug }: { slug: string }) {
   );
 }
 
-function CaseRow({ slug, c, onChanged }: { slug: string; c: Case; onChanged: (msg: string) => Promise<void> }) {
+function CaseRow({ slug, c, onChanged, onEdit, editing }: { slug: string; c: Case; onChanged: (msg: string) => Promise<void>; onEdit: () => void; editing: boolean }) {
   const [asking, setAsking] = useState<Action | null>(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -126,11 +136,14 @@ function CaseRow({ slug, c, onChanged }: { slug: string; c: Case; onChanged: (ms
               <button className="ghost small" onClick={() => setAsking(null)} disabled={busy}>Cancel</button>
             </span>
           ) : (
-            ACTIONS[c.status].map((a) => (
+            [
+              c.status !== 'retired' && <button key="edit" className="ghost small" onClick={onEdit} disabled={busy || editing} data-testid={`tc-${c.id}-edit`}>Edit</button>,
+              ...ACTIONS[c.status].map((a) => (
               <button key={a.to} className="ghost small" onClick={() => (a.ask ? setAsking(a) : void go(a))} disabled={busy} data-testid={`tc-${c.id}-to-${a.to}`}>
                 {a.label}
               </button>
-            ))
+              )),
+            ]
           )}
         </div>
         {error && <p className="error small-text" role="alert" data-testid={`tc-${c.id}-error`}>{error}</p>}

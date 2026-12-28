@@ -18,6 +18,7 @@ let t: number;
 const input = (over: Partial<NewCase> = {}): NewCase => ({ title: 'Login works', module: 'Login', platforms: ['web'], steps: [{ action: 'Open login', expected: 'Form shown' }], priority: 'P2', ...over });
 const tc = (id: string, status: CaseStatus = 'draft', extra: object = {}) =>
   stringify({ schemaVersion: 1, id, title: `Case ${id}`, module: 'Login', platforms: ['web'], steps: [{ action: 'a', expected: 'b' }], priority: 'P2', status, ...extra });
+const APP = 'schemaVersion: 1\nname: Demo\nslug: demo\nplatforms: [web]\nweb:\n  baseUrls: {main: "https://staging.demo.example.com"}\n  allowedDomains: [staging.demo.example.com]\n  loginType: password\n  roles: [viewer, admin]\n  loginCheckUrl: "https://staging.demo.example.com/me"\n  loggedInSelector: "#avatar"\n  exploreRole: viewer\n';
 const put = (rel: string, text: string) => store.writeAtomic(`apps/demo/${rel}`, text);
 const read = (rel: string) => store.readText(`apps/demo/${rel}`);
 const hashOf = async (id: string) => hashText(await read(`test-cases/${id}.yaml`));
@@ -28,6 +29,7 @@ beforeEach(async () => {
   queue = new ProjectQueue();
   changed = [];
   t = 0;
+  await store.writeAtomic('apps/demo/app.yaml', APP);
   cases = new TestCaseStore(() => store, queue, new ApprovalService(queue, () => store), (s) => changed.push(s), {
     now: () => new Date(Date.UTC(2026, 11, 28, 9, t++)),
     newApprovalId: () => `ap-${t}`,
@@ -56,6 +58,12 @@ describe('ids (FR-06 US-TD-02 AC2)', () => {
     expect(a.hash).toBe(await hashOf('TC-DEMO-LOGIN-001'));
     expect(parse(await read('.test-case-ids.yaml'))).toEqual({ 'TC-DEMO-LOGIN': 8, 'TC-DEMO-PAYMENTS': 1 });
     expect(changed).toEqual(['demo', 'demo', 'demo']);
+  });
+
+  it('new files leave out empty optional fields', async () => {
+    await cases.create('demo', input({ tags: [], preconditions: [], needsHuman: false, bugRefs: ['BUG-1'] }), 'Asha');
+    const d = parse(await read('test-cases/TC-DEMO-LOGIN-001.yaml')) as Record<string, unknown>;
+    expect(Object.keys(d)).toEqual(['schemaVersion', 'id', 'title', 'module', 'platforms', 'steps', 'priority', 'bugRefs', 'status', 'history']);
   });
 
   it('never reuses the id of a deleted case', async () => {
@@ -215,5 +223,99 @@ describe('lifecycle (FR-06 US-TD-02 AC3)', () => {
     expect((await save).ok).toBe(true);
     expect(await approve).toEqual({ ok: false, conflict: true });
     expect(await statusOf()).toBe('draft');
+  });
+});
+
+describe('editing (F2-04b, FRS §3.6)', () => {
+  const ID = 'TC-DEMO-LOGIN-001';
+  const fields = (over: Partial<NewCase> = {}): NewCase => ({ title: `Case ${ID}`, module: 'Login', platforms: ['web'], steps: [{ action: 'a', expected: 'b' }], priority: 'P2', ...over });
+  const edit = async (f: NewCase, o: { hash?: string; by?: string; id?: string } = {}) =>
+    cases.update('demo', { id: o.id ?? ID, expectedHash: o.hash ?? (await hashOf(ID)), fields: f, by: o.by ?? 'Asha' });
+  const data = async () => parse(await read(`test-cases/${ID}.yaml`)) as Record<string, unknown> & { history?: { change: string; by: string }[] };
+
+  it('saves the changed fields in place, keeps comments and records what changed', async () => {
+    await put(`test-cases/${ID}.yaml`, `# from the workshop\n${tc(ID)}`);
+    const r = await edit(fields({ title: 'Login with a valid password', steps: [{ action: 'Open login', expected: 'Form' }, { action: 'Submit', expected: 'Home shown' }], tags: ['smoke'], role: 'viewer' }));
+    expect(r).toEqual({ ok: true, hash: await hashOf(ID), status: 'draft' });
+    const text = await read(`test-cases/${ID}.yaml`);
+    expect(text.startsWith('# from the workshop\n')).toBe(true);
+    expect(await data()).toMatchObject({ id: ID, status: 'draft', title: 'Login with a valid password', role: 'viewer', tags: ['smoke'], history: [{ by: 'Asha', change: 'edited title, role, steps, tags' }] });
+    expect(changed).toEqual(['demo']);
+  });
+
+  it('editing an approved, automated or stale case returns it to draft', async () => {
+    for (const status of ['approved', 'automated', 'stale'] as const) {
+      await put(`test-cases/${ID}.yaml`, tc(ID, status, { scriptRefs: ['tests/web/login.spec.ts'] }));
+      const r = await edit(fields({ priority: 'P1' }));
+      expect(r).toMatchObject({ ok: true, status: 'draft' });
+      const d = await data();
+      expect(d).toMatchObject({ status: 'draft', priority: 'P1', scriptRefs: ['tests/web/login.spec.ts'] });
+      expect(d.history!.at(-1)!.change).toBe(`edited priority; status ${status} -> draft`);
+    }
+  });
+
+  it('unchanged input writes nothing; app-owned fields are never taken from the input', async () => {
+    await put(`test-cases/${ID}.yaml`, tc(ID, 'approved', { scriptRefs: ['tests/a.spec.ts'] }));
+    const before = await read(`test-cases/${ID}.yaml`);
+    const sneaky = { ...fields(), scriptRefs: ['tests/evil.spec.ts'], status: 'automated', id: 'TC-DEMO-LOGIN-999', history: [] } as unknown as NewCase;
+    expect(await edit(sneaky)).toEqual({ ok: true, hash: hashText(before), status: 'approved' });
+    expect(await read(`test-cases/${ID}.yaml`)).toBe(before);
+    // What the editor sends for absent fields: empty lists and false.
+    const asSent = fields({ tags: [], preconditions: [], testData: [], requirementRefs: [], releaseRefs: [], bugRefs: [], needsHuman: false });
+    expect(await edit(asSent)).toEqual({ ok: true, hash: hashText(before), status: 'approved' });
+    expect(await read(`test-cases/${ID}.yaml`)).toBe(before);
+    expect(changed).toEqual([]);
+  });
+
+  it('empty optional fields are removed; needsHuman false is the default', async () => {
+    await put(`test-cases/${ID}.yaml`, tc(ID, 'draft', { role: 'admin', tags: ['x'], needsHuman: true, preconditions: ['Logged out'] }));
+    expect((await edit(fields({ tags: [], preconditions: [], needsHuman: false }))).ok).toBe(true);
+    const d = await data();
+    expect(['role', 'tags', 'needsHuman', 'preconditions'].filter((k) => k in d)).toEqual([]);
+    expect(d.history!.at(-1)!.change).toBe('edited role, preconditions, tags, needsHuman');
+  });
+
+  it('a case changed since it was opened is a conflict; nothing is written', async () => {
+    await put(`test-cases/${ID}.yaml`, tc(ID));
+    const old = await hashOf(ID);
+    await put(`test-cases/${ID}.yaml`, tc(ID, 'draft', { title: 'Someone else' }));
+    expect(await edit(fields({ title: 'Mine' }), { hash: old })).toEqual({ ok: false, conflict: true });
+    expect((await data()).title).toBe('Someone else');
+  });
+
+  it('refuses retired cases, invalid content, foreign roles and platforms, unknown cases', async () => {
+    await put(`test-cases/${ID}.yaml`, tc(ID, 'retired'));
+    expect(await edit(fields({ title: 'x' }))).toEqual({ ok: false, conflict: false, error: 'A retired case cannot be edited. Restore it as a draft first.' });
+    await put(`test-cases/${ID}.yaml`, tc(ID));
+    const before = await read(`test-cases/${ID}.yaml`);
+    const bad = await edit(fields({ steps: [] }));
+    expect(bad).toMatchObject({ ok: false, conflict: false });
+    expect((bad as { error: string }).error).toMatch(/^The test case is not valid: \/steps/);
+    expect(await edit(fields({ role: 'owner' }))).toEqual({ ok: false, conflict: false, error: '"owner" is not a role of this project (viewer, admin).' });
+    expect(await edit(fields({ platforms: ['web', 'android'] }))).toEqual({ ok: false, conflict: false, error: 'This project does not test on android.' });
+    expect(await read(`test-cases/${ID}.yaml`)).toBe(before);
+    expect(await edit(fields(), { id: 'TC-DEMO-LOGIN-404', hash: 'a'.repeat(64) })).toEqual({ ok: false, conflict: false, error: 'No test case TC-DEMO-LOGIN-404.' });
+    expect(await edit(fields(), { id: '../app', hash: 'a'.repeat(64) })).toEqual({ ok: false, conflict: false, error: 'Invalid test case id.' });
+    expect(await edit(fields({ title: 'x' }), { by: ' ' })).toEqual({ ok: false, conflict: false, error: 'Set your name in Settings (QA identity) first.' });
+  });
+
+  it('create applies the same project checks', async () => {
+    await expect(cases.create('demo', input({ role: 'owner' }), 'Asha')).rejects.toThrow('"owner" is not a role of this project (viewer, admin).');
+    await expect(cases.create('demo', input({ platforms: ['android'] }), 'Asha')).rejects.toThrow('This project does not test on android.');
+    await expect(cases.create('nope', input(), 'Asha')).rejects.toThrow('No project "nope".');
+    // A project without web roles (Android only) accepts any valid role.
+    await store.writeAtomic('apps/droid/app.yaml', 'schemaVersion: 1\nname: Droid\nslug: droid\nplatforms: [android]\nandroid:\n  packageName: com.example.staging\n  stagingCheck: {versionNamePattern: "-staging$"}\n');
+    expect((await cases.create('droid', input({ platforms: ['android'], role: 'tester' }), 'Asha')).id).toBe('TC-DROID-LOGIN-001');
+    expect(await store.exists('apps/demo/.test-case-ids.yaml')).toBe(false);
+  });
+
+  it('an edit queued after an approval sees the approved file and conflicts', async () => {
+    await put(`test-cases/${ID}.yaml`, tc(ID));
+    const shown = await hashOf(ID);
+    const approve = cases.transition('demo', { id: ID, to: 'approved', expectedHash: shown, by: 'A' });
+    const save = cases.update('demo', { id: ID, expectedHash: shown, fields: fields({ title: 'late' }), by: 'B' });
+    expect((await approve).ok).toBe(true);
+    expect(await save).toEqual({ ok: false, conflict: true });
+    expect((await data()).status).toBe('approved');
   });
 });

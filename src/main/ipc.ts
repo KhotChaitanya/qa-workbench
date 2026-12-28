@@ -20,7 +20,7 @@ export const RELEASES_URL = 'https://github.com/KhotChaitanya/qa-workbench/relea
 import { ReleaseError, type ReleaseNotes } from './core/releases/releaseNotes';
 import { ReleaseAiError, type ReleaseAi } from './core/releases/releaseAi';
 import { ReviewError, type ReleaseReview } from './core/releases/releaseReview';
-import type { TestCaseStore } from './core/testCases/testCaseStore';
+import { CaseError, type NewCase, type TestCaseStore } from './core/testCases/testCaseStore';
 import { MappingError, type SheetMapping } from './core/sheets/sheetMapping';
 import { JobError } from './core/jobs/jobRunner';
 import type { DiskStatus } from './core/retention/diskSpace';
@@ -175,8 +175,55 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
   });
   // Test cases (F2-04a): the approver is the QA identity in Settings, never sent by the renderer.
   handle('testCases.list', devOrigin, (req) => services.testCases.list(req.slug));
+  const qaName = () => services.workbench.get().then((w) => w.form.qaIdentity.name, () => '');
+  handle('testCases.get', devOrigin, async (req) => {
+    try {
+      const { testCase: t, hash } = await services.testCases.get(req.slug, req.id);
+      return {
+        ok: true as const,
+        id: t.id,
+        status: t.status,
+        fields: {
+          title: t.title,
+          module: t.module,
+          platforms: t.platforms,
+          ...(t.role !== undefined ? { role: t.role } : {}),
+          preconditions: t.preconditions ?? [],
+          testData: t.testData ?? [],
+          steps: t.steps,
+          priority: t.priority,
+          tags: t.tags ?? [],
+          requirementRefs: t.requirementRefs ?? [],
+          releaseRefs: t.releaseRefs ?? [],
+          bugRefs: t.bugRefs ?? [],
+          needsHuman: t.needsHuman ?? false,
+        },
+        scriptRefs: t.scriptRefs ?? [],
+        history: t.history ?? [],
+        hash,
+      };
+    } catch (e) {
+      if (e instanceof CaseError) return { ok: false as const, error: e.message };
+      throw e;
+    }
+  });
+  handle('testCases.create', devOrigin, async (req) => {
+    const by = (await qaName()).trim();
+    if (!by) return { ok: false as const, error: 'Set your name in Settings (QA identity) first.' };
+    try {
+      return { ok: true as const, ...(await services.testCases.create(req.slug, req.fields as NewCase, by)) };
+    } catch (e) {
+      if (e instanceof CaseError) return { ok: false as const, error: e.message };
+      throw e;
+    }
+  });
+  handle('testCases.update', devOrigin, async (req) => {
+    const r = await services.testCases.update(req.slug, { id: req.id, expectedHash: req.expectedHash, fields: req.fields as NewCase, by: await qaName() });
+    if (r.ok) return r;
+    return { ok: false as const, conflict: r.conflict, error: r.conflict ? 'This test case was changed since you opened it. Reload it to see the current version; your edits are not saved.' : r.error };
+  });
   handle('testCases.transition', devOrigin, async (req) => {
-    const by = await services.workbench.get().then((w) => w.form.qaIdentity.name, () => '');
+    const by = await qaName();
     const r = await services.testCases.transition(req.slug, { id: req.id, to: req.to, expectedHash: req.expectedHash, by, ...(req.note !== undefined ? { note: req.note } : {}) });
     if (r.ok) return r;
     return { ok: false as const, conflict: r.conflict, error: r.conflict ? 'This test case changed since the list was loaded. Refresh and try again.' : r.error };

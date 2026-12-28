@@ -99,6 +99,27 @@ const releaseView = z.object({
 });
 export type ReleaseDto = z.infer<typeof releaseView>;
 const caseStatus = z.enum(['draft', 'approved', 'automated', 'stale', 'retired']);
+const caseId = z.string().regex(/^TC-[A-Z0-9]+-[A-Z0-9]+-[0-9]{3,}$/);
+const caseText = (max: number) => z.string().min(1).max(max);
+/** Fields the QA edits (F2-04b); limits follow the testCase schema, the main process checks the rest. */
+const caseFields = z
+  .object({
+    title: caseText(300),
+    module: caseText(200),
+    platforms: z.array(z.enum(['web', 'android'])).min(1).max(2),
+    role: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/).optional(),
+    preconditions: z.array(caseText(1000)).max(100),
+    testData: z.array(caseText(1000)).max(100),
+    steps: z.array(z.object({ action: caseText(2000), expected: z.string().max(2000) }).strict()).max(200),
+    priority: z.enum(['P1', 'P2', 'P3', 'P4']),
+    tags: z.array(caseText(200)).max(100),
+    requirementRefs: z.array(caseText(200)).max(100),
+    releaseRefs: z.array(caseText(200)).max(100),
+    bugRefs: z.array(caseText(200)).max(100),
+    needsHuman: z.boolean(),
+  })
+  .strict();
+export type CaseFieldsDto = z.infer<typeof caseFields>;
 const jobStatus = z.enum(['queued', 'running', 'waiting-for-user', 'succeeded', 'failed', 'cancelled']);
 const releaseAiKind = z.object({
   job: z
@@ -330,10 +351,36 @@ export const ipcSchemas = {
       problems: z.array(z.object({ file: z.string(), error: z.string() })),
     }),
   },
+  /** One case for the editor: its fields, status, history and the hash a save quotes back (F2-04b). */
+  'testCases.get': {
+    request: z.object({ slug, id: caseId }).strict(),
+    response: z.union([
+      z.object({
+        ok: z.literal(true),
+        id: z.string(),
+        status: caseStatus,
+        fields: caseFields,
+        scriptRefs: z.array(z.string()),
+        history: z.array(z.object({ at: z.string(), by: z.string(), change: z.string() })),
+        hash: z.string(),
+      }),
+      z.object({ ok: z.literal(false), error: z.string() }),
+    ]),
+  },
+  /** New draft case; the id is given by the app (TC-<APP>-<MODULE>-<NNN>, never reused). */
+  'testCases.create': {
+    request: z.object({ slug, fields: caseFields }).strict(),
+    response: z.union([z.object({ ok: z.literal(true), id: z.string(), hash: z.string() }), z.object({ ok: z.literal(false), error: z.string() })]),
+  },
+  /** Save an edit if the case still has expectedHash; an approved/automated/stale case returns to draft. */
+  'testCases.update': {
+    request: z.object({ slug, id: caseId, expectedHash: z.string().regex(/^[0-9a-f]{64}$/), fields: caseFields }).strict(),
+    response: z.union([z.object({ ok: z.literal(true), hash: z.string(), status: caseStatus }), z.object({ ok: z.literal(false), conflict: z.boolean(), error: z.string() })]),
+  },
   /** QA status change (FR-06 US-TD-02 AC3): approve, back to draft, retire; restore is retired -> draft. automated/stale are set by the app. */
   'testCases.transition': {
     request: z
-      .object({ slug, id: z.string().regex(/^TC-[A-Z0-9]+-[A-Z0-9]+-[0-9]{3,}$/), to: z.enum(['approved', 'draft', 'retired']), expectedHash: z.string().regex(/^[0-9a-f]{64}$/), note: z.string().max(1000).optional() })
+      .object({ slug, id: caseId, to: z.enum(['approved', 'draft', 'retired']), expectedHash: z.string().regex(/^[0-9a-f]{64}$/), note: z.string().max(1000).optional() })
       .strict(),
     response: z.union([z.object({ ok: z.literal(true), hash: z.string() }), z.object({ ok: z.literal(false), conflict: z.boolean(), error: z.string() })]),
   },

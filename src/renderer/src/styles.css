@@ -329,3 +329,19 @@ label.check input { margin-top: 2px; }
 .tc-table td .badge { margin-left: 6px; }
 .tc-table td:nth-child(6) .badge { margin-left: 0; }
 .tc-table td.row-end .error { white-space: normal; max-width: 320px; margin-left: auto; }
+
+/* Test-case editor (F2-04b) */
+.tc-editor { margin: 10px 0 14px; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: 8px; background: rgba(127, 127, 127, 0.04); }
+.tc-editor h3 { margin: 0; font-size: 15px; }
+.tc-editor textarea { width: 100%; font: inherit; font-size: 13px; padding: 8px 10px; color: var(--text); background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px; resize: vertical; }
+.tc-editor textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+.tc-steps > button { align-self: flex-start; }
+.tc-editor fieldset .inline-check { font-size: 13px; padding: 10px 0; }
+.tc-steps { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.tc-step { display: grid; grid-template-columns: 24px 1fr 1fr auto; gap: 6px; align-items: start; }
+.tc-step-tools { display: flex; gap: 4px; }
+.tc-history { margin: 6px 0; padding-left: 18px; }
+.tc-editor .actions { display: flex; gap: 6px; margin-top: 10px; }
+.inline-check { display: inline-flex; align-items: center; gap: 6px; margin-right: 12px; }
+fieldset.field { border: none; padding: 0; margin: 0; }
+.tc-editor .field input[type="checkbox"] { width: auto; padding: 0; margin: 0; }
