@@ -120,6 +120,16 @@ const caseFields = z
   })
   .strict();
 export type CaseFieldsDto = z.infer<typeof caseFields>;
+/** Which sheet tab to import, and the platforms and module of new cases (F2-05a). */
+const importRequest = z
+  .object({
+    slug,
+    sheetId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/),
+    tab: z.string().min(1).max(300),
+    platforms: z.array(z.enum(['web', 'android'])).min(1).max(2),
+    defaultModule: caseText(200),
+  })
+  .strict();
 const jobStatus = z.enum(['queued', 'running', 'waiting-for-user', 'succeeded', 'failed', 'cancelled']);
 const releaseAiKind = z.object({
   job: z
@@ -384,6 +394,41 @@ export const ipcSchemas = {
       .strict(),
     response: z.union([
       z.object({ ok: z.literal(true), results: z.array(z.object({ id: z.string(), ok: z.boolean(), conflict: z.boolean(), error: z.string().nullable() })) }),
+      z.object({ ok: z.literal(false), error: z.string() }),
+    ]),
+  },
+  /** Plan of importing a mapped test-case sheet tab (F2-05a, AC1): per row create / update / unchanged / error, and the plan hash. */
+  'testCases.importPreview': {
+    request: importRequest,
+    response: z.union([
+      z.object({
+        ok: z.literal(true),
+        headerRow: z.number().int(),
+        rows: z.array(
+          z.object({
+            row: z.number().int(),
+            action: z.enum(['create', 'update', 'unchanged', 'error']),
+            id: z.string().nullable(),
+            title: z.string(),
+            changes: z.array(z.string()),
+            error: z.string().nullable(),
+            warning: z.string().nullable(),
+          }),
+        ),
+        counts: z.object({ create: z.number().int(), update: z.number().int(), unchanged: z.number().int(), error: z.number().int() }),
+        planHash: z.string(),
+      }),
+      z.object({ ok: z.literal(false), error: z.string() }),
+    ]),
+  },
+  /** Runs the import if the plan is still the one previewed (planHash); results per row. */
+  'testCases.importApply': {
+    request: importRequest.extend({ planHash: z.string().regex(/^[0-9a-f]{64}$/) }).strict(),
+    response: z.union([
+      z.object({
+        ok: z.literal(true),
+        results: z.array(z.object({ row: z.number().int(), id: z.string().nullable(), ok: z.boolean(), action: z.enum(['created', 'updated', 'unchanged']).nullable(), conflict: z.boolean(), error: z.string().nullable() })),
+      }),
       z.object({ ok: z.literal(false), error: z.string() }),
     ]),
   },

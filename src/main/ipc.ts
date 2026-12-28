@@ -21,6 +21,7 @@ import { ReleaseError, type ReleaseNotes } from './core/releases/releaseNotes';
 import { ReleaseAiError, type ReleaseAi } from './core/releases/releaseAi';
 import { ReviewError, type ReleaseReview } from './core/releases/releaseReview';
 import { CaseError, type NewCase, type TestCaseStore } from './core/testCases/testCaseStore';
+import { ImportError, type CaseImport } from './core/testCases/caseImport';
 import { MappingError, type SheetMapping } from './core/sheets/sheetMapping';
 import { JobError } from './core/jobs/jobRunner';
 import type { DiskStatus } from './core/retention/diskSpace';
@@ -63,6 +64,8 @@ export interface Services {
   releaseReview: ReleaseReview;
   /** Test cases and their lifecycle (F2-04a). */
   testCases: TestCaseStore;
+  /** Import of mapped test-case sheets (F2-05a). */
+  caseImport: CaseImport;
   source: SourceSync;
   /** Settings form for workbench.yaml (F1-06b). */
   workbench: WorkbenchSettings;
@@ -231,6 +234,26 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
       };
     } catch (e) {
       if (e instanceof CaseError) return { ok: false as const, error: e.message };
+      throw e;
+    }
+  });
+  // Sheet import (F2-05a): the sheet is named by its manifest id; the importer is the QA identity in main.
+  handle('testCases.importPreview', devOrigin, async (req) => {
+    const { slug, ...r } = req;
+    try {
+      return { ok: true as const, ...(await services.caseImport.preview(slug, r)) };
+    } catch (e) {
+      if (e instanceof ImportError || e instanceof CaseError) return { ok: false as const, error: e.message };
+      throw e;
+    }
+  });
+  handle('testCases.importApply', devOrigin, async (req) => {
+    const { slug, ...r } = req;
+    try {
+      const results = await services.caseImport.apply(slug, { ...r, by: await qaName() });
+      return { ok: true as const, results: results.map((x) => (x.ok ? { ...x, conflict: false, error: null } : { ...x, action: null })) };
+    } catch (e) {
+      if (e instanceof ImportError || e instanceof CaseError) return { ok: false as const, error: e.message };
       throw e;
     }
   });

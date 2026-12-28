@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { invoke } from './api';
 import { TestCaseEditor } from './TestCaseEditor';
+import { CaseImportBox } from './CaseImport';
 import type { IpcResponse } from '../../shared/ipc';
 
 // Test Design tab, test cases of the selected project (FR-06 US-TD-02 AC2-AC3, PRD F-03).
@@ -32,6 +33,7 @@ export function TestCasesPanel({ slug }: { slug: string }) {
   const [editing, setEditing] = useState<string | null | undefined>(undefined);
   /** Selected case ids for a bulk action (F2-04c). */
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [importing, setImporting] = useState(false);
 
   const load = useCallback(() => invoke('testCases.list', { slug }).then(setData, (e: unknown) => setError(errText(e))), [slug]);
   useEffect(() => void load(), [load]);
@@ -66,6 +68,7 @@ export function TestCasesPanel({ slug }: { slug: string }) {
         <h2>Test cases</h2>
         <span className="row-actions">
           {editing === undefined && <button className="small" onClick={() => (setNotice(null), setEditing(null))} data-testid="tc-new">New test case</button>}
+          {!importing && <button className="small" onClick={() => (setNotice(null), setImporting(true))} data-testid="tc-import-open">Import from sheet…</button>}
           <button className="ghost small" onClick={() => (setNotice(null), setError(null), void load())} data-testid="tc-refresh">Refresh</button>
         </span>
       </div>
@@ -73,6 +76,7 @@ export function TestCasesPanel({ slug }: { slug: string }) {
         <TestCaseEditor key={editing ?? 'new'} slug={slug} id={editing} modules={[...new Set(cases.map((c) => c.module))].sort()}
           onClose={() => setEditing(undefined)} onSaved={async (msg) => (setEditing(undefined), await changed(msg))} />
       )}
+      {importing && <CaseImportBox slug={slug} onClose={() => setImporting(false)} onDone={async (msg) => (setImporting(false), await changed(msg))} />}
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p className="note ok" role="status" data-testid="tc-notice">{notice}</p>}
       {data && data.problems.length > 0 && (
@@ -82,7 +86,7 @@ export function TestCasesPanel({ slug }: { slug: string }) {
         </div>
       )}
       {data && cases.length === 0 && (
-        <p className="muted small-text" data-testid="tc-empty">No test cases yet. Create one with “New test case”; AI suggestions and Excel import come later.</p>
+        <p className="muted small-text" data-testid="tc-empty">No test cases yet. Create one with “New test case” or import a sheet with “Import from sheet…”.</p>
       )}
       {cases.length > 0 && (
         <>

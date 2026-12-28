@@ -95,6 +95,12 @@ function compact(input: NewCase): NewCase {
   return Object.fromEntries(Object.entries(input).filter(([k, v]) => REQUIRED.has(k) || !(v === undefined || v === false || (Array.isArray(v) && v.length === 0)))) as NewCase;
 }
 
+/** Editable fields whose value differs (an empty optional field equals a missing one). */
+export function changedFields(before: Partial<TestCase>, next: Partial<NewCase>): (typeof EDITABLE)[number][] {
+  const isEmpty = (key: string, v: unknown) => !REQUIRED.has(key) && (v === undefined || (Array.isArray(v) && v.length === 0) || (key === 'needsHuman' && v === false));
+  return EDITABLE.filter((key) => !(isEmpty(key, next[key]) && isEmpty(key, before[key])) && JSON.stringify(next[key]) !== JSON.stringify(before[key]));
+}
+
 const summary = (t: TestCase, hash: string): CaseSummary => ({
   id: t.id,
   title: t.title,
@@ -155,10 +161,10 @@ export class TestCaseStore {
   }
 
   /** Creates a draft case with the next free id for its module. */
-  create(slug: string, input: NewCase, by: string): Promise<{ id: string; hash: string }> {
+  create(slug: string, input: NewCase, by: string, source?: string): Promise<{ id: string; hash: string }> {
     return this.queue.run(slug, async () => {
       const store = this.store();
-      const fit = await this.projectProblems(store, slug, input);
+      const fit = await this.projectProblems(slug, input);
       if (fit.length) throw new CaseError(fit.join('; '));
       const prefix = idPrefix(slug, input.module);
       const idsRel = store.projectPath(slug, IDS_FILE);
@@ -169,7 +175,7 @@ export class TestCaseStore {
         if (m?.[1] === prefix) last = Math.max(last, Number(m[2]));
       }
       const id = `${prefix}-${String(last + 1).padStart(3, '0')}`;
-      const tc = { schemaVersion: 1, id, ...compact(input), status: 'draft', history: [{ at: this.now(), by, change: 'created as draft' }] };
+      const tc = { schemaVersion: 1, id, ...compact(input), status: 'draft', history: [{ at: this.now(), by, change: `created as draft${source ? ` (${source})` : ''}` }] };
       const rel = this.path(store, slug, id);
       const text = stringify(tc, { lineWidth: 0 });
       const problems = validateText(rel, text);
@@ -188,7 +194,7 @@ export class TestCaseStore {
    * approved, automated or stale case returns it to draft (it must be approved again); a retired case is
    * restored first. A history entry names the changed fields. Unchanged input writes nothing.
    */
-  update(slug: string, req: { id: string; expectedHash: string; fields: NewCase; by: string }): Promise<UpdateResult> {
+  update(slug: string, req: { id: string; expectedHash: string; fields: NewCase; by: string; source?: string }): Promise<UpdateResult> {
     if (!ID_RE.test(req.id)) return Promise.resolve({ ok: false, conflict: false, error: 'Invalid test case id.' });
     const by = req.by.trim();
     if (!by) return Promise.resolve({ ok: false, conflict: false, error: 'Set your name in Settings (QA identity) first.' });
@@ -201,25 +207,20 @@ export class TestCaseStore {
       const doc = parseDocument(text, { uniqueKeys: true });
       const current = doc.toJS() as TestCase;
       if (current.status === 'retired') return { ok: false, conflict: false, error: 'A retired case cannot be edited. Restore it as a draft first.' };
-      const fit = await this.projectProblems(store, slug, req.fields);
+      const fit = await this.projectProblems(slug, req.fields);
       if (fit.length) return { ok: false, conflict: false, error: fit.join('; ') };
-      const changed: string[] = [];
-      for (const key of EDITABLE) {
+      const changed = changedFields(current, req.fields);
+      for (const key of changed) {
         const next = req.fields[key];
         // Only optional fields are removed when empty; required ones go to the schema check as given.
         const empty = !REQUIRED.has(key) && (next === undefined || (Array.isArray(next) && next.length === 0) || (key === 'needsHuman' && next === false));
-        const before = current[key];
-        const wasEmpty = before === undefined || (Array.isArray(before) && before.length === 0) || (key === 'needsHuman' && before === false);
-        if (empty && wasEmpty) continue;
-        if (JSON.stringify(next) === JSON.stringify(before)) continue;
         if (empty) doc.delete(key);
         else doc.set(key, doc.createNode(next));
-        changed.push(key);
       }
       if (changed.length === 0) return { ok: true, hash: req.expectedHash, status: current.status };
       const reopen = current.status !== 'draft';
       if (reopen) doc.set('status', 'draft');
-      const entry = { at: this.now(), by, change: `edited ${changed.join(', ')}${reopen ? `; status ${current.status} -> draft` : ''}` };
+      const entry = { at: this.now(), by, change: `edited ${changed.join(', ')}${reopen ? `; status ${current.status} -> draft` : ''}${req.source ? ` (${req.source})` : ''}` };
       const history = doc.get('history');
       if (isSeq(history)) history.add(doc.createNode(entry));
       else doc.set('history', [entry]);
@@ -341,7 +342,8 @@ export class TestCaseStore {
   }
 
   /** Platforms must be the project's; a role must be one of its web roles when it lists any. */
-  private async projectProblems(store: FileStore, slug: string, c: Pick<NewCase, 'platforms' | 'role'>): Promise<string[]> {
+  async projectProblems(slug: string, c: Pick<NewCase, 'platforms' | 'role'>): Promise<string[]> {
+    const store = this.store();
     const app = await store.readData('app', store.projectPath(slug, 'app.yaml')).catch(() => {
       throw new CaseError(`No project "${slug}".`);
     });

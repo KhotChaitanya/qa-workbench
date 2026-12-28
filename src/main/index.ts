@@ -25,6 +25,7 @@ import { ReleaseNotes } from './core/releases/releaseNotes';
 import { RELEASE_DELTA_JOB, ReleaseAi, TEST_IMPACT_JOB } from './core/releases/releaseAi';
 import { ReleaseReview } from './core/releases/releaseReview';
 import { TestCaseStore } from './core/testCases/testCaseStore';
+import { CaseImport } from './core/testCases/caseImport';
 import { SOURCE_SYNC_JOB, SourceSync } from './core/source/sourceSync';
 import { ClaudeStatus } from './core/ai/claudeStatus';
 import { JiraSettings } from './core/jira/jiraSettings';
@@ -303,16 +304,19 @@ if (!app.requestSingleInstanceLock()) {
     };
     if (currentRoot) afterOpen(currentRoot);
     app.on('will-quit', () => clearTimeout(retentionTimer));
+    const sheets = new SheetMapping(currentStore, projectQueue, reindex);
+    const testCases = new TestCaseStore(currentStore, projectQueue, approvals, reindex);
     registerIpc(devOrigin, {
       dataFolder: new DataFolderGate(dataFolder, pickFolder, openIndex), index, secrets, projectQueue, editor, approvals, runtime,
       startRuntimeInstall: () => jobs.submit(RUNTIME_INSTALL_JOB, null, {}),
       notifications,
       docs: new DocumentIntake(currentStore, pickFile, projectQueue, reindex),
-      sheets: new SheetMapping(currentStore, projectQueue, reindex),
+      sheets,
       releases,
       releaseAi,
       releaseReview,
-      testCases: new TestCaseStore(currentStore, projectQueue, approvals, reindex),
+      testCases,
+      caseImport: new CaseImport(currentStore, sheets, testCases),
       source: sourceSync,
       ai: aiStatus,
       workbench: workbenchSettings,

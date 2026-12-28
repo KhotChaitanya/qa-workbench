@@ -130,7 +130,35 @@ export class SheetMapping {
     });
   }
 
-  private async read(store: FileStore, slug: string, docType: SheetDocType, id: string) {
+  /**
+   * The data rows of one tab under its saved mapping (F2-05a import). The header row is the first of
+   * the first 10 rows whose header has a saved mapping of this sheet type; every required field must be
+   * mapped to a column of it. Rows are numbered as in Excel; at most `maxData` data rows (then `more`).
+   */
+  async mappedRows(slug: string, docType: SheetDocType, id: string, tab: string, maxData: number): Promise<{ kind: SheetKind; headerRow: number; columns: Record<string, string>; headers: string[]; rows: { row: number; cells: Record<string, string> }[]; more: boolean }> {
+    const { kind } = KIND[docType];
+    const store = this.store();
+    const tabs = await this.read(store, slug, docType, id, 10 + maxData + 1);
+    const t = tabs.find((x) => x.name === tab);
+    if (!t) throw new MappingError(`No tab "${tab}" in this sheet.`);
+    const mappings = await this.mappings(store, slug, docType);
+    const bySig = new Map(mappings.filter((m) => m.sheetType === kind).map((m) => [m.headerSignature, m.columns]));
+    const headerRow = t.rows.slice(0, 10).findIndex((r) => bySig.has(headerSignature(r)));
+    if (headerRow < 0) throw new MappingError(`Save the column mapping of "${tab}" first (Columns… on the sheet).`);
+    const raw = t.rows[headerRow] ?? [];
+    const headers = headerCells(raw);
+    const columns = asWritten(bySig.get(headerSignature(raw)) ?? {}, headers);
+    const missing = missingRequired(kind, columns, headers);
+    if (missing.length) throw new MappingError(`Map ${missing.join(', ')} in the column mapping of "${tab}" first.`);
+    const at = Object.fromEntries(Object.entries(columns).map(([f, h]) => [f, headers.indexOf(h)]));
+    const all = t.rows.slice(headerRow + 1).map((cells, i) => ({ row: headerRow + i + 2, cells: Object.fromEntries(Object.entries(at).map(([f, c]) => [f, (cells[c] ?? '').trim()])) }));
+    let end = all.length;
+    while (end > 0 && Object.values(all[end - 1]?.cells ?? {}).every((v) => v === '')) end--;
+    const data = all.slice(0, end);
+    return { kind, headerRow, columns, headers, rows: data.slice(0, maxData), more: data.length > maxData };
+  }
+
+  private async read(store: FileStore, slug: string, docType: SheetDocType, id: string, maxRows = PREVIEW_ROWS) {
     const { dir } = KIND[docType];
     let manifest: DataOf<'docManifest'>;
     try {
@@ -151,7 +179,7 @@ export class SheetMapping {
       throw new MappingError((e as NodeJS.ErrnoException).code === 'ENOENT' ? `The file of "${id}" is missing.` : `The file of "${id}" cannot be read: ${(e as Error).message}`);
     }
     try {
-      return readSheet(ext, bytes, { maxRows: PREVIEW_ROWS });
+      return readSheet(ext, bytes, { maxRows });
     } catch (e) {
       if (e instanceof SheetError) throw new MappingError(e.message);
       throw e;
