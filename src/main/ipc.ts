@@ -222,6 +222,18 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
     if (r.ok) return r;
     return { ok: false as const, conflict: r.conflict, error: r.conflict ? 'This test case was changed since you opened it. Reload it to see the current version; your edits are not saved.' : r.error };
   });
+  handle('testCases.bulk', devOrigin, async (req) => {
+    try {
+      const r = await services.testCases.bulk(req.slug, { to: req.to, items: req.items, by: await qaName(), ...(req.note !== undefined ? { note: req.note } : {}) });
+      return {
+        ok: true as const,
+        results: r.map(({ id, result: x }) => ({ id, ok: x.ok, conflict: !x.ok && x.conflict, error: x.ok ? null : x.conflict ? 'changed since the list was loaded' : x.error })),
+      };
+    } catch (e) {
+      if (e instanceof CaseError) return { ok: false as const, error: e.message };
+      throw e;
+    }
+  });
   handle('testCases.transition', devOrigin, async (req) => {
     const by = await qaName();
     const r = await services.testCases.transition(req.slug, { id: req.id, to: req.to, expectedHash: req.expectedHash, by, ...(req.note !== undefined ? { note: req.note } : {}) });

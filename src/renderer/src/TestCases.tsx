@@ -30,6 +30,8 @@ export function TestCasesPanel({ slug }: { slug: string }) {
   const [query, setQuery] = useState('');
   /** undefined: no editor; null: a new case; a string: that case. */
   const [editing, setEditing] = useState<string | null | undefined>(undefined);
+  /** Selected case ids for a bulk action (F2-04c). */
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 
   const load = useCallback(() => invoke('testCases.list', { slug }).then(setData, (e: unknown) => setError(errText(e))), [slug]);
   useEffect(() => void load(), [load]);
@@ -41,6 +43,21 @@ export function TestCasesPanel({ slug }: { slug: string }) {
   const changed = async (msg: string) => {
     setNotice(msg);
     await load();
+  };
+  // Selection follows the current list: cases that disappeared are dropped, hashes are the latest loaded.
+  const picked = cases.filter((c) => selected.has(c.id));
+  const allShown = shown.length > 0 && shown.every((c) => selected.has(c.id));
+  const toggle = (id: string, on: boolean) => {
+    const next = new Set(selected);
+    if (on) next.add(id);
+    else next.delete(id);
+    setSelected(next);
+  };
+  const toggleShown = (on: boolean) => {
+    const next = new Set(selected);
+    for (const c of shown) if (on) next.add(c.id);
+    else next.delete(c.id);
+    setSelected(next);
   };
 
   return (
@@ -77,13 +94,19 @@ export function TestCasesPanel({ slug }: { slug: string }) {
             ))}
             <input className="tc-search" placeholder="Search id, title, module" value={query} onChange={(e) => setQuery(e.target.value)} data-testid="tc-search" />
           </div>
+          {picked.length > 0 && (
+            <BulkBar slug={slug} picked={picked} onClear={() => setSelected(new Set())}
+              onDone={async (msg, failed) => (setSelected(new Set(failed)), await changed(msg))} />
+          )}
           <table className="doc-table tc-table" data-testid="tc-table">
             <thead>
-              <tr><th>Id</th><th>Title</th><th>Module</th><th>Priority</th><th>Platforms</th><th>Status</th><th /></tr>
+              <tr>
+                <th><input type="checkbox" aria-label="Select all shown" checked={allShown} onChange={(e) => toggleShown(e.target.checked)} data-testid="tc-select-shown" /></th>
+                <th>Id</th><th>Title</th><th>Module</th><th>Priority</th><th>Platforms</th><th>Status</th><th /></tr>
             </thead>
             <tbody>
               {/* Keyed by hash too: a changed file gives a fresh row (no stale error or open confirmation). */}
-              {shown.map((c) => <CaseRow key={`${c.id}:${c.hash}`} slug={slug} c={c} onChanged={changed} onEdit={() => (setNotice(null), setEditing(c.id))} editing={editing === c.id} />)}
+              {shown.map((c) => <CaseRow key={`${c.id}:${c.hash}`} slug={slug} c={c} onChanged={changed} onEdit={() => (setNotice(null), setEditing(c.id))} editing={editing === c.id} selected={selected.has(c.id)} onSelect={(on) => toggle(c.id, on)} />)}
             </tbody>
           </table>
           {shown.length === 0 && <p className="muted small-text">No test case matches.</p>}
@@ -93,7 +116,15 @@ export function TestCasesPanel({ slug }: { slug: string }) {
   );
 }
 
-function CaseRow({ slug, c, onChanged, onEdit, editing }: { slug: string; c: Case; onChanged: (msg: string) => Promise<void>; onEdit: () => void; editing: boolean }) {
+function CaseRow({ slug, c, onChanged, onEdit, editing, selected, onSelect }: {
+  slug: string;
+  c: Case;
+  onChanged: (msg: string) => Promise<void>;
+  onEdit: () => void;
+  editing: boolean;
+  selected: boolean;
+  onSelect: (on: boolean) => void;
+}) {
   const [asking, setAsking] = useState<Action | null>(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -117,6 +148,7 @@ function CaseRow({ slug, c, onChanged, onEdit, editing }: { slug: string; c: Cas
 
   return (
     <tr className={`tc-${c.status}`} data-testid={`tc-${c.id}`}>
+      <td><input type="checkbox" aria-label={`Select ${c.id}`} checked={selected} onChange={(e) => onSelect(e.target.checked)} data-testid={`tc-${c.id}-select`} /></td>
       <td className="mono">{c.id}</td>
       <td>
         {c.title}
@@ -149,5 +181,67 @@ function CaseRow({ slug, c, onChanged, onEdit, editing }: { slug: string; c: Cas
         {error && <p className="error small-text" role="alert" data-testid={`tc-${c.id}-error`}>{error}</p>}
       </td>
     </tr>
+  );
+}
+
+// Bulk approve / reject (F2-04c, FR-06 US-TD-02 AC4). Each case is changed on its own (one journaled
+// approval per case); cases the action does not apply to are skipped, and failures stay selected.
+function BulkBar({ slug, picked, onClear, onDone }: {
+  slug: string;
+  picked: Case[];
+  onClear: () => void;
+  onDone: (msg: string, failed: string[]) => Promise<void>;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const approvable = picked.filter((c) => c.status === 'draft' || c.status === 'stale');
+  const retirable = picked.filter((c) => c.status !== 'retired');
+
+  async function run(to: 'approved' | 'retired', list: Case[]) {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await invoke('testCases.bulk', { slug, to, items: list.map((c) => ({ id: c.id, expectedHash: c.hash })), ...(note.trim() ? { note } : {}) });
+      if (!r.ok) return setError(r.error);
+      const failed = r.results.filter((x) => !x.ok);
+      const done = r.results.length - failed.length;
+      const skipped = picked.length - list.length;
+      const verb = to === 'approved' ? 'approved' : 'rejected (retired)';
+      const msg = `${done} ${done === 1 ? 'case' : 'cases'} ${verb}${skipped ? `; ${skipped} skipped (the action does not apply to them)` : ''}${failed.length ? `; ${failed.length} not changed: ${failed.map((f) => `${f.id} (${f.error})`).join(', ')}` : ''}.`;
+      setAsking(false);
+      setNote('');
+      await onDone(msg, failed.map((f) => f.id));
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="tc-bulk" data-testid="tc-bulk">
+      <strong>{picked.length} selected</strong>
+      {asking ? (
+        <>
+          <input placeholder="Why are they rejected? (kept in each case's history)" value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} data-testid="tc-bulk-note" />
+          <button className="small" onClick={() => void run('retired', retirable)} disabled={busy} data-testid="tc-bulk-reject-yes">Reject {retirable.length}</button>
+          <button className="ghost small" onClick={() => setAsking(false)} disabled={busy}>Cancel</button>
+        </>
+      ) : (
+        <>
+          <button className="small" onClick={() => void run('approved', approvable)} disabled={busy || approvable.length === 0} data-testid="tc-bulk-approve">
+            Approve {approvable.length === picked.length ? 'all' : `${approvable.length} of ${picked.length}`}
+          </button>
+          <button className="ghost small" onClick={() => setAsking(true)} disabled={busy || retirable.length === 0} title="Rejected cases are retired; their ids are never reused" data-testid="tc-bulk-reject">
+            Reject (retire) {retirable.length === picked.length ? 'all' : `${retirable.length} of ${picked.length}`}
+          </button>
+          <button className="ghost small" onClick={onClear} disabled={busy} data-testid="tc-bulk-clear">Clear selection</button>
+        </>
+      )}
+      {busy && <span className="muted small-text">Working…</span>}
+      {error && <p className="error small-text" role="alert" data-testid="tc-bulk-error">{error}</p>}
+    </div>
   );
 }

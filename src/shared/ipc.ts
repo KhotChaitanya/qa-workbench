@@ -377,6 +377,16 @@ export const ipcSchemas = {
     request: z.object({ slug, id: caseId, expectedHash: z.string().regex(/^[0-9a-f]{64}$/), fields: caseFields }).strict(),
     response: z.union([z.object({ ok: z.literal(true), hash: z.string(), status: caseStatus }), z.object({ ok: z.literal(false), conflict: z.boolean(), error: z.string() })]),
   },
+  /** Bulk approve, or reject (= retire with the note), each case with its own hash check (F2-04c, AC4). */
+  'testCases.bulk': {
+    request: z
+      .object({ slug, to: z.enum(['approved', 'retired']), items: z.array(z.object({ id: caseId, expectedHash: z.string().regex(/^[0-9a-f]{64}$/) }).strict()).min(1).max(500), note: z.string().max(1000).optional() })
+      .strict(),
+    response: z.union([
+      z.object({ ok: z.literal(true), results: z.array(z.object({ id: z.string(), ok: z.boolean(), conflict: z.boolean(), error: z.string().nullable() })) }),
+      z.object({ ok: z.literal(false), error: z.string() }),
+    ]),
+  },
   /** QA status change (FR-06 US-TD-02 AC3): approve, back to draft, retire; restore is retired -> draft. automated/stale are set by the app. */
   'testCases.transition': {
     request: z

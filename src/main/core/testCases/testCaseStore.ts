@@ -35,6 +35,8 @@ export const TRANSITIONS: Record<CaseStatus, readonly CaseStatus[]> = {
 const SYSTEM_ONLY = new Set<CaseStatus>(['automated', 'stale']);
 
 export const MAX_CASES = 5000;
+/** Cases one bulk action may change. */
+export const MAX_BULK = 500;
 const IDS_FILE = '.test-case-ids.yaml';
 const ID_RE = /^TC-[A-Z0-9]+-[A-Z0-9]+-[0-9]{3,}$/;
 const PREFIX_RE = /^(TC-[A-Z0-9]+-[A-Z0-9]+)-([0-9]{3,})$/;
@@ -301,6 +303,22 @@ export class TestCaseStore {
       this.onChanged(slug);
       return { ok: true, hash: hashText(next) };
     });
+  }
+
+  /**
+   * Bulk approve or reject (F2-04c, FRS FR-06 US-TD-02 AC4). Each case goes through `transition`
+   * on its own, so every approval is its own journal entry (design §3.4) and each case keeps its own
+   * hash check: one changed case does not stop the others. Reject = retire with the note
+   * [inferred: the lifecycle has no "rejected" status; retiring keeps the id and the history].
+   */
+  async bulk(slug: string, req: { to: 'approved' | 'retired'; items: { id: string; expectedHash: string }[]; by: string; note?: string }): Promise<{ id: string; result: CaseResult }[]> {
+    if (req.items.length > MAX_BULK) throw new CaseError(`At most ${MAX_BULK} cases at a time.`);
+    if (new Set(req.items.map((i) => i.id)).size !== req.items.length) throw new CaseError('A case is listed twice.');
+    const out: { id: string; result: CaseResult }[] = [];
+    for (const item of req.items) {
+      out.push({ id: item.id, result: await this.transition(slug, { id: item.id, to: req.to, expectedHash: item.expectedHash, by: req.by, ...(req.note !== undefined ? { note: req.note } : {}) }) });
+    }
+    return out;
   }
 
   // ---------- helpers ----------

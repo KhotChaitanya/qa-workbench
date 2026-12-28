@@ -319,3 +319,51 @@ describe('editing (F2-04b, FRS §3.6)', () => {
     expect((await data()).status).toBe('approved');
   });
 });
+
+describe('bulk approve and reject (F2-04c, FRS FR-06 US-TD-02 AC4)', () => {
+  const ids = ['TC-DEMO-LOGIN-001', 'TC-DEMO-LOGIN-002', 'TC-DEMO-LOGIN-003', 'TC-DEMO-LOGIN-004'];
+  const statusOf = async (id: string) => (parse(await read(`test-cases/${id}.yaml`)) as { status: string }).status;
+  const items = async (list: string[]) => Promise.all(list.map(async (id) => ({ id, expectedHash: await hashOf(id) })));
+
+  it('approves each case as its own journaled approval; others still go when one fails', async () => {
+    await put(`test-cases/${ids[0]}.yaml`, tc(ids[0]!));
+    await put(`test-cases/${ids[1]}.yaml`, tc(ids[1]!, 'stale'));
+    await put(`test-cases/${ids[2]}.yaml`, tc(ids[2]!, 'retired'));
+    await put(`test-cases/${ids[3]}.yaml`, tc(ids[3]!));
+    const list = await items(ids);
+    list[3]!.expectedHash = 'a'.repeat(64); // changed since the list was loaded
+    const r = await cases.bulk('demo', { to: 'approved', items: list, by: 'Asha', note: 'sprint review' });
+    expect(r).toEqual([
+      { id: ids[0], result: { ok: true, hash: await hashOf(ids[0]!) } },
+      { id: ids[1], result: { ok: true, hash: await hashOf(ids[1]!) } },
+      { id: ids[2], result: { ok: false, conflict: false, error: 'A retired case cannot become approved.' } },
+      { id: ids[3], result: { ok: false, conflict: true } },
+    ]);
+    expect(await Promise.all(ids.map(statusOf))).toEqual(['approved', 'approved', 'retired', 'draft']);
+    const journals = (await fs.readdir(path.join(root, 'apps/demo/.approvals'))).filter((f) => f.endsWith('.json'));
+    expect(journals).toHaveLength(2);
+    const items0 = await Promise.all(journals.map(async (f) => (JSON.parse(await read(`.approvals/${f}`)) as { itemId: string; note: string }).itemId));
+    expect(items0.sort()).toEqual([ids[0], ids[1]]);
+  });
+
+  it('reject retires each case with the note in its history', async () => {
+    for (const id of ids.slice(0, 2)) await put(`test-cases/${id}.yaml`, tc(id, 'approved'));
+    const r = await cases.bulk('demo', { to: 'retired', items: await items(ids.slice(0, 2)), by: 'Asha', note: 'duplicates of TC-DEMO-LOGIN-009' });
+    expect(r.every((x) => x.result.ok)).toBe(true);
+    for (const id of ids.slice(0, 2)) {
+      const d = parse(await read(`test-cases/${id}.yaml`)) as { status: string; history: { change: string }[] };
+      expect(d.status).toBe('retired');
+      expect(d.history.at(-1)!.change).toBe('status approved -> retired: duplicates of TC-DEMO-LOGIN-009');
+    }
+    expect(await store.exists('apps/demo/.approvals')).toBe(false);
+  });
+
+  it('refuses more than the limit and duplicates before changing anything', async () => {
+    await put(`test-cases/${ids[0]}.yaml`, tc(ids[0]!));
+    const one = await items([ids[0]!]);
+    await expect(cases.bulk('demo', { to: 'approved', items: [...one, ...one], by: 'A' })).rejects.toThrow('A case is listed twice.');
+    const many = Array.from({ length: 501 }, (_, i) => ({ id: `TC-DEMO-X-${String(i).padStart(3, '0')}`, expectedHash: 'a'.repeat(64) }));
+    await expect(cases.bulk('demo', { to: 'approved', items: many, by: 'A' })).rejects.toThrow('At most 500 cases at a time.');
+    expect(await statusOf(ids[0]!)).toBe('draft');
+  });
+});

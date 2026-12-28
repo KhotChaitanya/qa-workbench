@@ -319,15 +319,20 @@ label.check input { margin-top: 2px; }
 .tc-table tr.tc-retired td { opacity: 0.6; }
 .tc-table .doc-actions { flex-wrap: nowrap; }
 .tc-table td.row-end { white-space: nowrap; }
-.tc-table th:nth-child(1) { width: 17%; }
-.tc-table th:nth-child(2) { width: 18%; }
-.tc-table th:nth-child(3) { width: 9%; }
-.tc-table th:nth-child(4) { width: 7%; }
-.tc-table th:nth-child(5) { width: 9%; }
-.tc-table th:nth-child(6) { width: 10%; }
+.tc-table th:nth-child(1) { width: 28px; }
+.tc-table th:nth-child(2) { width: 17%; }
+.tc-table th:nth-child(3) { width: 17%; }
+.tc-table th:nth-child(4) { width: 9%; }
+.tc-table th:nth-child(5) { width: 7%; }
+.tc-table th:nth-child(6) { width: 9%; }
+.tc-table th:nth-child(7) { width: 10%; }
+.tc-table td:first-child input, .tc-table th:first-child input { margin: 2px 0 0; }
+.tc-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-dim); }
+.tc-bulk input { flex: 1; min-width: 240px; }
+.tc-bulk .error { flex-basis: 100%; margin: 0; }
 .tc-table .badge { white-space: nowrap; }
 .tc-table td .badge { margin-left: 6px; }
-.tc-table td:nth-child(6) .badge { margin-left: 0; }
+.tc-table td:nth-child(7) .badge { margin-left: 0; }
 .tc-table td.row-end .error { white-space: normal; max-width: 320px; margin-left: auto; }
 
 /* Test-case editor (F2-04b) */
@@ -345,3 +350,5 @@ label.check input { margin-top: 2px; }
 .inline-check { display: inline-flex; align-items: center; gap: 6px; margin-right: 12px; }
 fieldset.field { border: none; padding: 0; margin: 0; }
 .tc-editor .field input[type="checkbox"] { width: auto; padding: 0; margin: 0; }
+.tc-bulk input, .tc-search, .tc-table .row-actions input { font: inherit; font-size: 13px; padding: 6px 10px; color: var(--text); background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px; }
+.tc-bulk input:focus, .tc-search:focus, .tc-table .row-actions input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
