@@ -1,3 +1,4 @@
+import { ThemeToggle } from './ThemeToggle';
 import { useEffect, useState } from 'react';
 import { AsciiField } from './AsciiField';
 import { invoke } from './api';
@@ -103,6 +104,7 @@ export function App() {
           ))}
         </nav>
         <ProjectSelector list={projects} onSelect={selectProject} onAdd={startAdd} />
+        <ThemeToggle />
         <NotificationBell />
       </header>
       <main className="content">

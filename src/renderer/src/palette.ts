@@ -56,7 +56,9 @@ export function startAccentSync(): void {
   started = true;
   const root = document.documentElement.style;
   const apply = () => {
-    const [a, b, c] = paletteAt(performance.now());
+    const light = document.documentElement.dataset['theme'] === 'light';
+    // On a light background the pastel colours are darkened for contrast.
+    const [a, b, c] = paletteAt(performance.now()).map((x) => (light ? mix(x, [0, 0, 0], 0.32) : x)) as [Rgb, Rgb, Rgb];
     root.setProperty('--accent-1', css(a));
     root.setProperty('--accent-2', css(b));
     root.setProperty('--accent-3', css(c));
