@@ -1,6 +1,7 @@
-// AI provider profiles and the usage ledger (Universal AI design §3.8, §3.10). Both files live in userData
-// and are never synced. "No value" is an absent optional field, as in the other data files.
-import { isoDateTime, schemaVersion, shortText } from './common';
+// AI provider profiles, the usage ledger and the fallback answers (Universal AI design §3.8, §3.10, §3.4d).
+// All three files live in userData and are never synced. "No value" is an absent optional field, as in
+// the other data files.
+import { isoDateTime, safeId, schemaVersion, shortText } from './common';
 
 export const AI_KINDS = ['claude-code', 'openai-chat', 'openai-responses', 'gemini', 'anthropic'] as const;
 export const API_KINDS = ['openai-chat', 'openai-responses', 'gemini', 'anthropic'] as const;
@@ -140,6 +141,43 @@ export const aiUsageSchema = {
             required: ['at'],
             properties: { at: isoDateTime, resetsAt: isoDateTime },
           },
+        },
+      },
+    },
+  },
+} as const;
+
+/** Most proposals kept in ai-answers.json (the newest by `at`). */
+export const AI_ANSWERS_MAX = 500;
+
+/**
+ * userData/ai-answers.json (§3.4d, G3r M2): per proposal id, the turns of its job that a provider fallback
+ * model answered (the Anthropic refusal fallback). This machine only: proposal.json keeps its schema, which
+ * older app versions share.
+ */
+export const aiAnswersSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['schemaVersion', 'proposals'],
+  properties: {
+    schemaVersion,
+    proposals: {
+      type: 'object',
+      maxProperties: AI_ANSWERS_MAX,
+      propertyNames: safeId,
+      additionalProperties: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['at', 'profileId', 'model', 'turns', 'fallbackTurns', 'answeredBy'],
+        properties: {
+          at: isoDateTime,
+          profileId,
+          /** The profile's model, which declined. */
+          model: modelId,
+          turns: { type: 'integer', minimum: 1 },
+          fallbackTurns: { type: 'integer', minimum: 1 },
+          /** Fallback model -> turns it answered. */
+          answeredBy: { type: 'object', minProperties: 1, maxProperties: 20, propertyNames: modelId, additionalProperties: { type: 'integer', minimum: 1 } },
         },
       },
     },

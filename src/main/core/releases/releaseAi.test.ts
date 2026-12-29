@@ -14,6 +14,15 @@ import type { ClaudeStatusView } from '../ai/claudeStatus';
 import { claudeCheck } from '../ai/__fixtures__/aiCheck';
 import { JobWorkspaces } from '../ai/jobWorkspace';
 import { Proposals, type OutFile } from '../ai/proposals';
+import { AiAnswers } from '../ai/aiAnswers';
+import { AiProfiles, SerialQueue } from '../ai/aiProfiles';
+import { AiStatus } from '../ai/aiStatus';
+import { AiUsageLedger } from '../ai/aiUsage';
+import { createEngineDeps } from '../ai/engineWiring';
+import { GEMINI_AUTH_TEXT } from '../ai/engine/gemini';
+import { createReplayFetch, type Recording, type ReplayFetch } from '../ai/engine/recording';
+import { SchemaVersionGate } from '../schemaVersionGate';
+import { SecretStore, type SecretCrypto } from '../secrets/secretStore';
 import type { SourceBaseline } from '../source/sourceSync';
 import { ReleaseNotes } from './releaseNotes';
 import {
@@ -464,5 +473,208 @@ describe('Proposals.list', () => {
     expect((await p.list('demo', 'release-delta')).map((x) => x.id)).toEqual(['b', 'a']);
     expect((await p.list('demo', 'test-impact')).map((x) => x.id)).toEqual(['x']);
     expect(await p.list('demo', 'script')).toEqual([]);
+  });
+});
+
+// ---------- API profile: the release jobs on the agent engine with the real wiring (UA-08b) ----------
+// Provider answers are hand-written in the recording format (no live run without the QA's OK); the
+// profile, key, usage ledger and job runner are the real ones.
+
+describe('release jobs on an API profile: real engine wiring, hand-written Gemini answers (UA-08b)', () => {
+  const KEY = 'AIzaSyFAKE-release-0123456789abcdefghij';
+  const URL_ = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-test:generateContent';
+  let ud: string;
+  let profiles: AiProfiles;
+  let usage: AiUsageLedger;
+  let replay: ReplayFetch;
+  /** Runs after each provider answer arrives (a settings change between two turns). */
+  let afterAnswer: (() => Promise<void>) | null;
+  let profileId: string;
+
+  /** One Gemini answer: the given function calls (the first one signed), with usage. */
+  const answer = (n: number, calls: { name: string; args: Record<string, unknown> }[]): Recording => ({
+    schema: 1,
+    label: `gemini release answer ${n} (hand-written from the API reference)`,
+    recordedAt: '2026-12-29T00:00:00.000Z',
+    model: 'gemini-test',
+    request: { method: 'POST', url: URL_, headers: { 'content-type': 'application/json' }, body: null },
+    response: {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: {
+        candidates: [{ content: { role: 'model', parts: calls.map((c, i) => ({ functionCall: { id: `fc-${n}-${i}`, name: c.name, args: c.args }, ...(i === 0 ? { thoughtSignature: `sig-${n}==` } : {}) })) }, finishReason: 'STOP', index: 0 }],
+        modelVersion: 'gemini-test-001',
+        responseId: `r${n}`,
+        usageMetadata: { promptTokenCount: 3000, cachedContentTokenCount: 1000, candidatesTokenCount: 200, thoughtsTokenCount: 50, totalTokenCount: 3250 },
+      },
+    },
+  });
+  const failure = (status: number, error: Record<string, unknown>): Recording => ({
+    schema: 1, label: `gemini ${status} (hand-written)`, recordedAt: '2026-12-29T00:00:00.000Z', model: 'gemini-test',
+    request: { method: 'POST', url: URL_, headers: {}, body: null },
+    response: { status, headers: { 'content-type': 'application/json' }, body: { error } },
+  });
+  /** Every file under `dir` as text, except the encrypted secrets (the fake crypto here stores them readable). */
+  async function allFiles(dir: string, rel = ''): Promise<Record<string, string>> {
+    const r: Record<string, string> = {};
+    for (const e of await fs.readdir(path.join(dir, rel), { withFileTypes: true })) {
+      const p = rel ? `${rel}/${e.name}` : e.name;
+      if (p === 'ud/secrets') continue;
+      if (e.isDirectory()) Object.assign(r, await allFiles(dir, p));
+      else r[p] = await fs.readFile(path.join(dir, p), 'latin1');
+    }
+    return r;
+  }
+
+  beforeEach(async () => {
+    ud = path.join(root, 'ud');
+    await fs.mkdir(ud, { recursive: true });
+    const userStore = new FileStore(ud, { gate: new SchemaVersionGate() });
+    const crypto: SecretCrypto = {
+      isAvailable: async () => true,
+      encrypt: async (plain) => Buffer.from(`x:${plain}`, 'utf8'),
+      decrypt: async (blob) => ({ value: blob.toString('utf8').slice(2), shouldReEncrypt: false }),
+    };
+    const secrets = new SecretStore(path.join(ud, 'secrets'), crypto);
+    const queue = new SerialQueue();
+    profiles = new AiProfiles(userStore, secrets, queue);
+    usage = new AiUsageLedger(userStore, queue);
+    await profiles.ensure();
+    const saved = await profiles.save({ kind: 'gemini', name: 'Gemini', preset: 'gemini', model: 'gemini-test' });
+    if (!saved.ok || saved.view.state !== 'ok') throw new Error(JSON.stringify(saved));
+    profileId = saved.view.profiles.find((v) => v.profile.name === 'Gemini')!.profile.id;
+    const origin = 'https://generativelanguage.googleapis.com';
+    for (const r of [
+      await profiles.setKey(profileId, KEY),
+      await profiles.acceptPrivacy(profileId, origin),
+      await profiles.recordTest(profileId, { ok: true, message: 'ok', origin, model: 'gemini-test' }),
+      await profiles.activate(profileId),
+    ]) if (!r.ok) throw new Error(JSON.stringify(r));
+    const aiStatus = new AiStatus(profiles, secrets, { status: async () => Promise.reject(new Error('Claude Code is not used here')) }, usage);
+    replay = createReplayFetch([]);
+    afterAnswer = null;
+    const engine = createEngineDeps({
+      profiles, secrets, usage, answers: new AiAnswers(userStore, queue),
+      fetch: async (url, init) => {
+        const res = await replay.fetch(url, init);
+        await afterAnswer?.();
+        return res;
+      },
+      userAgent: 'QA-Workbench/test',
+      http: { sleep: async () => undefined },
+    });
+    runner = new JobRunner();
+    ai = new ReleaseAi(() => store, new ReleaseNotes(() => store, async () => null, new ProjectQueue()), runner, new Proposals(() => store), { ...deps(), aiCheck: (refresh) => aiStatus.check(refresh), engine });
+    ai.register();
+  });
+
+  it('release delta: two turns through the file tools end as one pending proposal; usage recorded; Claude Code never runs', async () => {
+    await releases([{ id: 'R1', files: { 'notes.md': '# R1\n- Added export to CSV' } }]);
+    replay = createReplayFetch([
+      answer(1, [{ name: 'write_file', args: { path: 'out/delta.yaml', text: delta() } }]),
+      answer(2, [{ name: 'finish', args: {} }]),
+    ]);
+    const id = await ai.start('demo', 'R1', 'delta');
+    const info = await settle(id);
+    expect(info.error ?? null).toBeNull();
+    expect(info.status).toBe('succeeded');
+    expect(seen).toEqual([]);
+    expect(replay.remaining()).toBe(0);
+    expect(replay.calls.map((c) => [c.method, c.url, c.headers['x-goog-api-key'], c.headers['user-agent']])).toEqual([
+      ['POST', URL_, KEY, 'QA-Workbench/test'],
+      ['POST', URL_, KEY, 'QA-Workbench/test'],
+    ]);
+    const first = JSON.stringify(replay.calls[0]!.body);
+    expect(first).toContain('=== inputs/notes/note-1.md ===\\n# R1\\n- Added export to CSV');
+    expect(first).toContain('=== inputs/release.json ===');
+    expect(JSON.stringify(replay.calls[1]!.body)).toContain('"thoughtSignature":"sig-1=="'); // the signed call goes back unchanged
+
+    const st = (await ai.status('demo')).releases['R1']!;
+    expect(st.delta.pending.map((p) => p.files)).toEqual([['delta.yaml']]);
+    expect(await store.readText(`apps/demo/proposals/release-delta/${st.delta.pending[0]!.id}/delta.yaml`)).toBe(delta());
+    expect(await store.exists(`${location({ id: 'R1' })}/delta.yaml`)).toBe(false); // nothing applied before approval
+    expect(await usage.today(profileId)).toEqual({ inputTokens: 4000, cachedInputTokens: 2000, cacheWriteTokens: 0, outputTokens: 500, requests: 2 });
+    const log = runner.logOf(id);
+    expect(log).toEqual(
+      expect.arrayContaining([
+        '[ai] release-delta: starting Google Gemini gemini-test at generativelanguage.googleapis.com (profile "Gemini", prompt v1, inputs inline)',
+        '[ai] turn 1: gemini-test-001, tools, 1 call(s), tokens in 3000 (cached 1000) out 250',
+        '[ai] finish: accepted',
+        '[ai] 2 turn(s), 6500 tokens',
+      ]),
+    );
+    expect(log.filter((l) => /^\[ai\] http generativelanguage\.googleapis\.com gemini-test: HTTP 200 in \d+ ms \(attempt 1\)$/.test(l))).toHaveLength(2);
+  });
+
+  it('test impact: one turn writes test-impact.md and finishes; the ids are checked against the index', async () => {
+    await releases([{ id: 'R1', delta: delta() }]);
+    await store.writeData('testCase', 'apps/demo/test-cases/TC-DEMO-LOGIN-001.yaml', tc('TC-DEMO-LOGIN-001') as never);
+    const md = impact({ 'Re-runs': ['- TC-DEMO-LOGIN-001 — the export touches the login page'] });
+    replay = createReplayFetch([answer(1, [{ name: 'write_file', args: { path: 'out/test-impact.md', text: md } }, { name: 'finish', args: {} }])]);
+    const id = await ai.start('demo', 'R1', 'impact');
+    const info = await settle(id);
+    expect(info.error ?? null).toBeNull();
+    const st = (await ai.status('demo')).releases['R1']!;
+    expect(st.impact.pending.map((p) => p.files)).toEqual([['test-impact.md']]);
+    expect(await store.readText(`apps/demo/proposals/test-impact/${st.impact.pending[0]!.id}/test-impact.md`)).toBe(md);
+    expect(JSON.stringify(replay.calls[0]!.body)).toContain('TC-DEMO-LOGIN-001');
+    expect(runner.logOf(id)).toEqual(expect.arrayContaining(['[ai] test-impact: starting Google Gemini gemini-test at generativelanguage.googleapis.com (profile "Gemini", prompt v1, inputs inline)']));
+  });
+
+  it('the profile changes between two turns: the job stops before the next request; nothing applied (§3.11)', async () => {
+    await releases([{ id: 'R1' }]);
+    replay = createReplayFetch([answer(1, [{ name: 'write_file', args: { path: 'out/delta.yaml', text: delta() } }]), answer(2, [{ name: 'finish', args: {} }])]);
+    afterAnswer = async () => {
+      afterAnswer = null;
+      const r = await profiles.save({ kind: 'gemini', id: profileId, name: 'Gemini', preset: 'gemini', model: 'gemini-other' });
+      if (!r.ok) throw new Error(JSON.stringify(r));
+    };
+    const info = await settle(await ai.start('demo', 'R1', 'delta'));
+    expect(info).toMatchObject({ status: 'failed', error: 'The settings of the AI provider changed while the job ran (its model changed), so it stopped before sending the next request. Nothing was applied.' });
+    expect(replay.calls).toHaveLength(1);
+    expect((await ai.status('demo')).releases['R1']!.delta.pending).toEqual([]);
+  });
+
+  it('a refused key fails the job with the fixed text and marks the connection test failed', async () => {
+    await releases([{ id: 'R1' }]);
+    replay = createReplayFetch([failure(400, { code: 400, message: `API key not valid. Please pass a valid API key. (${KEY})`, status: 'INVALID_ARGUMENT', details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'API_KEY_INVALID' }] })]);
+    const info = await settle(await ai.start('demo', 'R1', 'delta'));
+    expect(info).toMatchObject({ status: 'failed', error: GEMINI_AUTH_TEXT });
+    const read = await profiles.read();
+    if (!read.ok) throw new Error(read.problem);
+    expect(read.file.profiles.find((p) => p.id === profileId)!.lastTest).toMatchObject({ ok: false, message: GEMINI_AUTH_TEXT, origin: 'https://generativelanguage.googleapis.com', model: 'gemini-test' });
+  });
+
+  it('the key never reaches a log, job record, workspace, proposal, release folder or settings file (design §4 row 4)', async () => {
+    await releases([{ id: 'R1' }, { id: 'R2', date: '2026-12-21' }]);
+    replay = createReplayFetch([
+      answer(1, [{ name: 'write_file', args: { path: 'out/delta.yaml', text: delta() } }, { name: 'finish', args: {} }]),
+      // A provider text that quotes the key: scrubbed in the error, and the failed job's workspace is kept.
+      failure(400, { code: 400, message: `Invalid JSON payload received for request with key ${KEY}`, status: 'INVALID_ARGUMENT' }),
+    ]);
+    const ok = await settle(await ai.start('demo', 'R1', 'delta'));
+    const bad = await settle(await ai.start('demo', 'R2', 'delta'));
+    expect(ok.status).toBe('succeeded');
+    expect(bad.status).toBe('failed');
+    expect(bad.error).toContain('***');
+    expect(bad.error).toMatch(/Nothing was applied\.$/);
+    expect(await fs.readdir(path.join(root, '.jobs'))).toContain(bad.id); // kept for diagnosis, scanned below
+
+    const secrets = [KEY, KEY.slice(0, 16), KEY.slice(-16)];
+    const places: Record<string, string> = {
+      'job logs': JSON.stringify([runner.logOf(ok.id), runner.logOf(bad.id)]),
+      'job records': JSON.stringify([runner.get(ok.id), runner.get(bad.id)]),
+      'request URLs and bodies': JSON.stringify(replay.calls.map((c) => [c.url, c.body])),
+      ...(await allFiles(root)),
+    };
+    expect(Object.keys(places)).toEqual(expect.arrayContaining(['ud/ai-profiles.json', 'ud/ai-usage.json']));
+    expect(Object.keys(places).some((p) => p.startsWith(`.jobs/${bad.id}/`))).toBe(true);
+    expect(Object.keys(places).some((p) => p.startsWith('apps/demo/proposals/release-delta/'))).toBe(true);
+    const leaks = Object.entries(places).filter(([, text]) => secrets.some((k) => text.includes(k))).map(([where]) => where);
+    expect(leaks).toEqual([]);
+    // The scan does find the key where it is meant to be (the test's fake encryption stores it readable).
+    const stored = await Promise.all((await fs.readdir(path.join(ud, 'secrets'))).map((n) => fs.readFile(path.join(ud, 'secrets', n), 'utf8')));
+    expect(stored.some((t) => t.includes(Buffer.from(`x:${KEY}`).toString('base64')) || t.includes(KEY))).toBe(true);
+    expect(replay.calls.every((c) => c.headers['x-goog-api-key'] === KEY)).toBe(true); // only in the auth header
   });
 });

@@ -9,10 +9,10 @@
 //   newer app is never touched (C-04: the store is read-only then) and counts start from zero in memory;
 //   `record` and `recordQuota` never reject (a failed write is a warning).
 import type { FileStore } from '../fileStore';
-import { NewerSchemaError } from '../schemaVersionGate';
 import type { DataOf } from '../schemas';
 import type { Usage } from './engine/types';
 import type { SerialQueue } from './aiProfiles';
+import { readTolerant } from './tolerantData';
 
 export const AI_USAGE_FILE = 'ai-usage.json';
 export const KEEP_DAYS = 31;
@@ -137,26 +137,13 @@ export class AiUsageLedger {
     }
   }
 
-  private async load(): Promise<UsageFile> {
-    try {
-      return await this.userStore.readData('aiUsage', AI_USAGE_FILE);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { schemaVersion: 1, profiles: {} };
-      if (e instanceof NewerSchemaError) {
-        this.warnOnce('newer', `${AI_USAGE_FILE} was saved by a newer QA Workbench; it is left untouched and usage is not recorded.`);
-        return { schemaVersion: 1, profiles: {} };
-      }
-      // Damaged: keep it aside (best effort) and start a new ledger.
-      const aside = `ai-usage.damaged-${this.now().toISOString().replace(/[:.]/g, '-')}.json`;
-      try {
-        const text = await this.userStore.readText(AI_USAGE_FILE).catch(() => '');
-        await this.userStore.writeAtomic(aside, text);
-        await this.userStore.removeFile(AI_USAGE_FILE);
-        (this.o.warn ?? console.warn)(`AI usage ledger could not be read (${(e as Error).message.slice(0, 200)}); kept as ${aside}, a new one starts.`);
-      } catch (e2) {
-        this.warnOnce('aside', `AI usage ledger could not be read and could not be kept aside: ${(e2 as Error).message.slice(0, 200)}`);
-      }
-      return { schemaVersion: 1, profiles: {} };
-    }
+  private load(): Promise<UsageFile> {
+    return readTolerant(this.userStore, 'aiUsage', AI_USAGE_FILE, () => ({ schemaVersion: 1, profiles: {} }), {
+      what: 'AI usage ledger',
+      newerEffect: 'usage is not recorded',
+      now: this.now(),
+      warnOnce: (kind, msg) => this.warnOnce(kind, msg),
+      warn: (msg) => (this.o.warn ?? console.warn)(msg),
+    });
   }
 }

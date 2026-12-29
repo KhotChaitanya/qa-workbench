@@ -36,8 +36,8 @@ export interface EngineInput {
   signal: AbortSignal;
   /** One line per event for the job log; never prompt or file content. */
   log: (line: string) => void;
-  /** Checked before each request (daily cap, §3.10): a text blocks the next request. */
-  beforeRequest?: (usedTokens: number) => string | null;
+  /** Checked before each request (daily cap, §3.10): a text blocks the next request. May read the ledger (async). */
+  beforeRequest?: (usedTokens: number) => string | null | Promise<string | null>;
   now?: () => number;
 }
 
@@ -53,6 +53,8 @@ export interface EngineStats {
   /** Turns per answering model (D-6 reporting): the profile's model, or a provider fallback. */
   turnsByModel: Record<string, number>;
   fallbackTurns: number;
+  /** Turns answered by each fallback model (a provider may name its own model differently, so not from turnsByModel). */
+  fallbackModels: Record<string, number>;
 }
 
 export type EngineResult = ({ status: 'done' } & EngineStats) | ({ status: 'failed'; reason: EngineFailure; message: string } & EngineStats);
@@ -165,7 +167,7 @@ export class AgentEngine {
   private readonly i: EngineInput;
   private readonly messages: Msg[] = [];
   private readonly now: () => number;
-  private stats: EngineStats = { turns: 0, usage: emptyUsage(), usedTokens: 0, usageEstimated: false, turnsByModel: {}, fallbackTurns: 0 };
+  private stats: EngineStats = { turns: 0, usage: emptyUsage(), usedTokens: 0, usageEstimated: false, turnsByModel: {}, fallbackTurns: 0, fallbackModels: {} };
   /** Real prompt size of the last request and the message count it covered. */
   private lastReal: { prompt: number; count: number } | null = null;
   /** Earliest message changed by an elision; stays set for the rest of the job (§3.4d). */
@@ -225,11 +227,11 @@ export class AgentEngine {
     return this.estimatePrompt() <= ctx * FAIL_ABOVE;
   }
 
-  private budgetProblem(started: number): { reason: EngineFailure; message: string } | null {
+  private async budgetProblem(started: number): Promise<{ reason: EngineFailure; message: string } | null> {
     const b = this.i.budget;
     if (this.now() - started > b.wallMs) return { reason: 'wall', message: `The task took longer than ${Math.round(b.wallMs / 60_000)} min.` };
     if (this.stats.usedTokens >= b.maxTokens) return { reason: 'tokens', message: `The task used more than ${b.maxTokens} tokens.` };
-    const cap = this.i.beforeRequest?.(this.stats.usedTokens) ?? null;
+    const cap = (await this.i.beforeRequest?.(this.stats.usedTokens)) ?? null;
     if (cap) return { reason: 'cap', message: cap };
     return null;
   }
@@ -276,7 +278,8 @@ export class AgentEngine {
 
     for (let turn = 1; turn <= b.maxTurns; turn++) {
       this.abortIfCancelled();
-      const problem = this.budgetProblem(started);
+      const problem = await this.budgetProblem(started);
+      this.abortIfCancelled();
       if (problem) return this.fail(problem.reason, problem.message);
       if (!this.fitContext()) return this.fail('context', CONTEXT_TEXT);
 
@@ -298,6 +301,9 @@ export class AgentEngine {
         usageEstimated: this.stats.usageEstimated || r.usageEstimated,
         turnsByModel: { ...this.stats.turnsByModel, [r.answeredBy.model]: (this.stats.turnsByModel[r.answeredBy.model] ?? 0) + 1 },
         fallbackTurns: this.stats.fallbackTurns + (r.answeredBy.fallbackFrom ? 1 : 0),
+        fallbackModels: r.answeredBy.fallbackFrom
+          ? { ...this.stats.fallbackModels, [r.answeredBy.model]: (this.stats.fallbackModels[r.answeredBy.model] ?? 0) + 1 }
+          : this.stats.fallbackModels,
       };
       this.lastReal = r.usageEstimated ? null : { prompt: promptTokens(r.usage), count };
       this.messages.push(r.message);

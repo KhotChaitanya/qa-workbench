@@ -62,7 +62,7 @@ describe('classifyOutcome (design §3.1 status mapping)', () => {
 });
 
 describe('engine outcome (UA-08a, Universal AI design §3.7)', () => {
-  const stats = { turns: 3, usage: { input: 1, cachedInput: 0, cacheWrite: 0, output: 1 }, usedTokens: 2, usageEstimated: false, turnsByModel: { m: 3 }, fallbackTurns: 0 };
+  const stats = { turns: 3, usage: { input: 1, cachedInput: 0, cacheWrite: 0, output: 1 }, usedTokens: 2, usageEstimated: false, turnsByModel: { m: 3 }, fallbackTurns: 0, fallbackModels: {} };
   const failed = (reason: Extract<EngineResult, { status: 'failed' }>['reason'], message: string): EngineResult => ({ status: 'failed', reason, message, ...stats });
 
   it('done goes on to the end gates; engine stops fail with the reason; the daily cap waits until the next local midnight', () => {

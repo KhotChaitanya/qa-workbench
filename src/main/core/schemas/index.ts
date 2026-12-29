@@ -7,7 +7,7 @@ import type { FromSchema, JSONSchema } from 'json-schema-to-ts';
 import { aiConfigSchema, appConfigSchema, jiraConfigSchema, appSchema, workbenchSchema } from './project';
 import { accountsSchema, bugsLocalSchema, columnsSchema, deltaSchema, docManifestSchema, releaseManifestSchema, sourceSyncSchema, testCaseSchema } from './content';
 import { approvalSchema, proposalSchema, runSchema } from './records';
-import { aiProfilesSchema, aiUsageSchema } from './ai';
+import { aiAnswersSchema, aiProfilesSchema, aiUsageSchema } from './ai';
 
 export { SCHEMA_VERSION, ITEM_TYPES, PROPOSAL_TYPES } from './common';
 
@@ -17,6 +17,7 @@ export const SCHEMAS = {
   jiraConfig: jiraConfigSchema,
   aiProfiles: aiProfilesSchema,
   aiUsage: aiUsageSchema,
+  aiAnswers: aiAnswersSchema,
   workbench: workbenchSchema,
   app: appSchema,
   docManifest: docManifestSchema,
@@ -45,6 +46,7 @@ export interface DataTypes {
   jiraConfig: Out<typeof jiraConfigSchema>;
   aiProfiles: Out<typeof aiProfilesSchema>;
   aiUsage: Out<typeof aiUsageSchema>;
+  aiAnswers: Out<typeof aiAnswersSchema>;
   workbench: Out<typeof workbenchSchema>;
   app: Out<typeof appSchema>;
   docManifest: Out<typeof docManifestSchema>;
@@ -66,6 +68,7 @@ export interface DataInputTypes {
   jiraConfig: In<typeof jiraConfigSchema>;
   aiProfiles: In<typeof aiProfilesSchema>;
   aiUsage: In<typeof aiUsageSchema>;
+  aiAnswers: In<typeof aiAnswersSchema>;
   workbench: In<typeof workbenchSchema>;
   app: In<typeof appSchema>;
   docManifest: In<typeof docManifestSchema>;

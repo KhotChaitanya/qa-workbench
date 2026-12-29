@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  classifyGeminiError,
   GEMINI_AUTH_TEXT,
   GEMINI_DAILY_TEXT,
   GEMINI_LEAKED_TEXT,
@@ -124,6 +125,13 @@ describe('GeminiAdapter: errors', () => {
     expect(sleeps).toEqual([26_000]);
     const day = (await adapter.complete(req()).catch((x: unknown) => x)) as QuotaError;
     expect([day.message, day.retryable]).toEqual([GEMINI_DAILY_TEXT, false]);
+  });
+
+  it('a rate-limit text that quotes the key is shown without it (UA-08b finding)', () => {
+    const body = { error: { code: 429, message: `Quota exceeded for quota metric of key ${KEY}`, status: 'RESOURCE_EXHAUSTED' } };
+    const e = classifyGeminiError({ status: 429, headers: new Headers(), body, secret: KEY, host: 'generativelanguage.googleapis.com', now: 0 }) as QuotaError;
+    expect(e).toBeInstanceOf(QuotaError);
+    expect(e.message).toBe('Google is rate-limiting requests (HTTP 429): Quota exceeded for quota metric of key ***');
   });
 
   it('maps 404 model, context length and 503', async () => {

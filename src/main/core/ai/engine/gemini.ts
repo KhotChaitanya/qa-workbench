@@ -100,7 +100,7 @@ export function classifyGeminiError(input: ClassifyInput): ProviderError | null 
   if (input.status === 403 && /leaked/i.test(message)) return new AuthError(403, GEMINI_LEAKED_TEXT);
   if (input.status === 429) {
     if (quotaIds.some((q) => /perday/i.test(q))) return new QuotaError(GEMINI_DAILY_TEXT, { retryAfterMs: null, retryable: false });
-    const shown = providerMessage(message, null);
+    const shown = providerMessage(message, input.secret);
     return new QuotaError(`Google is rate-limiting requests (HTTP 429)${shown ? `: ${shown}` : ''}`, { retryAfterMs: retryDelayMs, retryable: true });
   }
   if (input.status === 404) return new RequestError(404, GEMINI_MODEL_TEXT);

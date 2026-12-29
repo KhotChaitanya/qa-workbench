@@ -25,7 +25,7 @@ import { classifyEngineError, classifyEngineResult, classifyOutcome, QUOTA_MESSA
 import type { AiCheck } from './aiStatus';
 import { runClaude, type ClaudeRunInput, type ClaudeRunOutcome } from './claudeAdapter';
 import type { InvocationFiles } from './claudeInvocation';
-import { AgentEngine, buildFirstMessage, inlineFits, inputListMessage } from './engine/agentEngine';
+import { AgentEngine, buildFirstMessage, inlineFits, inputListMessage, type EngineStats } from './engine/agentEngine';
 import { FILE_TOOLS } from './engine/fileTools';
 import { ENGINE_TASK_TYPES, PROMPT_VERSION, systemPrompt, type EngineTaskType } from './engine/prompts';
 import { ToolRegistry } from './engine/toolRegistry';
@@ -62,15 +62,20 @@ export interface AiTaskResult {
   files: string[];
 }
 
-/** What the engine path needs from the composition root (UA-08b). */
+/** What the engine path needs from the composition root (engineWiring.ts, UA-08b). */
 export interface EngineDeps {
   /**
    * A provider adapter for this job, made from the snapshot: one instance per job (some adapters keep
-   * per-conversation state). UA-08b: key decrypted from the snapshot's ref after the re-check, ctx.mask.
+   * per-conversation state). Before each request it re-checks the stored profile against the snapshot
+   * and decrypts the key from the snapshot's reference (§3.11); after each response it records usage.
    */
   adapter(ctx: JobContext<unknown>, snapshot: ApiSnapshot): Promise<ProviderAdapter>;
   /** The provider refused the key during the job: the profile's connection test is marked failed (§3.7). */
   keyRefused(snapshot: ApiSnapshot, message: string): Promise<void>;
+  /** The daily token cap (§3.10), checked before every request: a text when reached (the job waits until local midnight), else null. */
+  dailyCap(snapshot: ApiSnapshot): Promise<string | null>;
+  /** Turns of a proposal's job answered by a provider fallback model (D-6), kept on this machine for the review screen (§3.4d). */
+  fallbackAnswers(proposalId: string, snapshot: ApiSnapshot, stats: EngineStats): Promise<void>;
   now?: () => Date;
 }
 
@@ -164,6 +169,9 @@ export async function runAiTask(ctx: JobContext<unknown>, d: AiJobDeps, t: AiTas
   ctx.signal.throwIfAborted();
   const p = await d.proposals.publish({ slug: t.slug, type: t.type, jobId: ctx.jobId, inputs: t.inputRefs, files });
   ctx.log(`[ai] proposal ${p.id}: ${files.length} file(s), pending approval`);
+  if (snap.kind !== 'claude-code' && verdict.kind === 'done' && verdict.stats.fallbackTurns > 0) {
+    await d.engine?.fallbackAnswers(p.id, snap, verdict.stats).catch((e: unknown) => ctx.log(`[ai] fallback answers not recorded: ${(e as Error).message}`));
+  }
   await d.workspaces.remove(ctx.jobId).catch((e: unknown) => ctx.log(`[ai] workspace not removed: ${(e as Error).message}`));
   return { proposalId: p.id, proposalRel: p.rel, contentHash: p.contentHash, files: files.map((f) => f.path) };
 }
@@ -214,11 +222,16 @@ async function engineRound(ctx: JobContext<unknown>, d: AiJobDeps, t: AiTask, sn
         finish: () => outProblems(d, ws, t),
       },
       budget: { maxTurns: ENGINE_TURNS[type], wallMs: ENGINE_WALL_MS, maxTokens: ENGINE_MAX_TOKENS, contextTokens: snap.contextTokens, maxOutputTokens: snap.maxOutputTokens },
+      beforeRequest: () => engine.dailyCap(snap),
       signal: ctx.signal,
       log: (line) => ctx.log(`[ai] ${line}`),
     }).run();
-    const fb = r.fallbackTurns > 0 ? `, ${r.fallbackTurns} answered by a fallback model` : '';
-    ctx.log(`[ai] ${r.turns} turn(s), ${r.usedTokens} tokens${r.usageEstimated ? ' (partly estimated)' : ''}${fb}`);
+    ctx.log(`[ai] ${r.turns} turn(s), ${r.usedTokens} tokens${r.usageEstimated ? ' (partly estimated)' : ''}`);
+    if (r.fallbackTurns > 0) {
+      // §3.4d: never silent. The profile's model declined; a provider fallback model answered.
+      const by = Object.entries(r.fallbackModels).map(([m, n]) => `${m} (${n})`).join(', ');
+      ctx.log(`[ai] ${snap.model} declined ${r.fallbackTurns} of ${r.turns} turn(s); answered by ${by}`);
+    }
     return classifyEngineResult(r, engine.now?.() ?? new Date());
   } catch (e) {
     const v = classifyEngineError(e);

@@ -18,6 +18,7 @@ import type { ClaudeStatusView } from './claudeStatus';
 import { claudeCheck } from './__fixtures__/aiCheck';
 import { initEvent, resultEvent } from './__fixtures__/claudeInit';
 import { AUTH_TEXT_401, BILLING_TEXT } from './engine/http';
+import type { EngineStats } from './engine/agentEngine';
 import { AuthError, QuotaError, RequestError, type CompleteRequest, type CompleteResult, type StopKind } from './engine/types';
 import { JobWorkspaces } from './jobWorkspace';
 import { ADD_PROVIDER_HINT, type ApiSnapshot } from './profileSnapshot';
@@ -255,7 +256,7 @@ describe('runAiTask: dispatch by profile kind (UA-08a, design §2.2, §3.7, §3.
 
   type Turn = (req: CompleteRequest) => CompleteResult | Promise<CompleteResult>;
   const engineDeps = (turns: Turn[]) => {
-    const s = { seen: [] as CompleteRequest[], snaps: [] as ApiSnapshot[], refused: [] as string[] };
+    const s = { seen: [] as CompleteRequest[], snaps: [] as ApiSnapshot[], refused: [] as string[], cap: null as string | null, capChecks: 0, answers: [] as { proposalId: string; stats: EngineStats }[] };
     let i = 0;
     const engine: EngineDeps = {
       adapter: async (_ctx, snap) => {
@@ -273,6 +274,8 @@ describe('runAiTask: dispatch by profile kind (UA-08a, design §2.2, §3.7, §3.
         s.refused.push(message);
         await profiles.recordTest(snap.profileId, { ok: false, message, origin: snap.origin, model: snap.model });
       },
+      dailyCap: async () => (s.capChecks++, s.cap),
+      fallbackAnswers: async (proposalId, _snap, stats) => void s.answers.push({ proposalId, stats }),
       now: () => new Date(2026, 11, 29, 15, 0),
     };
     return { engine, s };
@@ -487,6 +490,45 @@ describe('runAiTask: dispatch by profile kind (UA-08a, design §2.2, §3.7, §3.
     const { info } = await runJob(apiDeps(engine), deltaTask({ maxTurns: 3 }));
     expect(info).toMatchObject({ status: 'failed', error: `The task needed more than ${ENGINE_TURNS['release-delta']} turns. Nothing was applied.` });
     expect(s.seen).toHaveLength(ENGINE_TURNS['release-delta']);
+  });
+
+  it('API profile: the daily cap is checked before every request; reached, the job waits until local midnight (§3.10)', async () => {
+    await setup('api');
+    const first = engineDeps([() => reply([{ name: 'write_file', args: { path: 'out/delta.yaml', text: 'changes: []\n' } }]), () => reply([{ name: 'finish', args: {} }])]);
+    expect((await runJob(apiDeps(first.engine), deltaTask())).info.status).toBe('succeeded');
+    expect([first.s.capChecks, first.s.seen.length]).toEqual([2, 2]);
+
+    const { engine, s } = engineDeps([writeDelta]);
+    s.cap = 'Daily AI token cap of "Local" reached (10000 of 10000 tokens today).';
+    const { info, log } = await runJob(apiDeps(engine), deltaTask());
+    expect(info).toMatchObject({ status: 'waiting-for-user', parked: { message: s.cap, until: new Date(2026, 11, 30).toISOString() } });
+    expect(s.seen).toEqual([]); // nothing was sent
+    expect(log).toContain(`[ai] AI stopped: ${s.cap}`);
+    expect(await jobsDir()).toEqual([]); // not a failure: a retry builds a fresh workspace
+    expect(await deltaProposals()).toEqual(['p-1']); // only the first job's
+  });
+
+  it('API profile: turns answered by a provider fallback model are logged and kept with the proposal id (§3.4d, G3r M2)', async () => {
+    await setup('api');
+    const rescued: Turn = () => ({
+      ...reply([{ name: 'write_file', args: { path: 'out/delta.yaml', text: 'changes: []\n' } }]),
+      answeredBy: { model: 'claude-other', fallbackFrom: 'llama3' },
+    });
+    const { engine, s } = engineDeps([rescued, () => reply([{ name: 'finish', args: {} }])]);
+    const { info, log } = await runJob(apiDeps(engine), deltaTask());
+    expect(info.status).toBe('succeeded');
+    expect(log).toContain('[ai] llama3 declined 1 of 2 turn(s); answered by claude-other (1)');
+    expect(s.answers).toHaveLength(1);
+    expect(s.answers[0]).toMatchObject({ proposalId: 'p-1', stats: { turns: 2, fallbackTurns: 1, fallbackModels: { 'claude-other': 1 }, turnsByModel: { 'claude-other': 1, llama3: 1 } } });
+
+    // Without a fallback answer nothing is kept and nothing is said.
+    await fs.rm(path.join(root, 'apps/demo/proposals'), { recursive: true }); // the test's proposal ids are all p-1
+    const plain = engineDeps([writeDelta]);
+    const r = await runJob(apiDeps(plain.engine), deltaTask());
+    expect(r.info.error ?? null).toBe(null);
+    expect(r.info.status).toBe('succeeded');
+    expect(plain.s.answers).toEqual([]);
+    expect(r.log.some((l) => l.includes('declined'))).toBe(false);
   });
 
   it('API profile: a cancel during a request stops the job as cancelled', async () => {

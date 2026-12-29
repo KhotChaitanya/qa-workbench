@@ -31,6 +31,8 @@ import { ClaudeStatus } from './core/ai/claudeStatus';
 import { AiProfiles, SerialQueue } from './core/ai/aiProfiles';
 import { AiStatus } from './core/ai/aiStatus';
 import { AiUsageLedger } from './core/ai/aiUsage';
+import { AiAnswers } from './core/ai/aiAnswers';
+import { createEngineDeps } from './core/ai/engineWiring';
 import { JiraSettings } from './core/jira/jiraSettings';
 import { AccountRegistry } from './core/accounts/accountRegistry';
 import { JobWorkspaces } from './core/ai/jobWorkspace';
@@ -240,8 +242,8 @@ if (!app.requestSingleInstanceLock()) {
     const userStore = new FileStore(app.getPath('userData'), { gate: new SchemaVersionGate() });
     // AI profiles (UA-09): the first start of this version creates ai-profiles.json before anything can
     // write ai.json (design §3.9; IPC and registerIpc come later, the window last). One instance and one
-    // settings queue for profiles and the usage ledger. AI jobs take their readiness and profile snapshot
-    // from AiStatus (UA-08a); the renderer still reads the Claude Code status until UA-10.
+    // settings queue for profiles, the usage ledger and the fallback answers. AI jobs take their readiness
+    // and profile snapshot from AiStatus (UA-08a); the renderer still reads the Claude Code status until UA-10.
     const aiQueue = new SerialQueue();
     const aiProfiles = new AiProfiles(userStore, secrets, aiQueue);
     const migrated = await aiProfiles.ensure().catch((e: unknown) => {
@@ -250,7 +252,19 @@ if (!app.requestSingleInstanceLock()) {
     });
     if (migrated !== 'exists') console.warn(`AI profiles created (${migrated === 'upgrade' ? 'Claude Code kept active' : 'new install, no provider active'})`);
     const claudeStatus = new ClaudeStatus(userStore);
-    const aiStatus = new AiStatus(aiProfiles, secrets, claudeStatus, new AiUsageLedger(userStore, aiQueue));
+    const aiUsage = new AiUsageLedger(userStore, aiQueue);
+    const aiStatus = new AiStatus(aiProfiles, secrets, claudeStatus, aiUsage);
+    // API profiles run on the agent engine (UA-08b, design §3.2): provider requests go through an in-memory
+    // session of their own, so the OS proxy and certificates apply and no provider cookie is kept anywhere.
+    const aiSession = session.fromPartition('qawb-ai');
+    const aiEngine = createEngineDeps({
+      profiles: aiProfiles,
+      secrets,
+      usage: aiUsage,
+      answers: new AiAnswers(userStore, aiQueue),
+      fetch: (url, init) => aiSession.fetch(url, init),
+      userAgent: `QA-Workbench/${app.getVersion()}`,
+    });
     // Settings (F1-06b): workbench.yaml form; Jira site/email in userData/jira.json, token in SecretStore.
     const workbenchSettings = new WorkbenchSettings(currentStore);
     const jiraSettings = new JiraSettings(userStore, secrets);
@@ -274,6 +288,7 @@ if (!app.requestSingleInstanceLock()) {
       home: app.getPath('home'),
       userData: app.getPath('userData'),
       env: () => jobEnv(process.env, { platform: process.platform }),
+      engine: aiEngine,
     });
     releaseAi.register();
     // Release proposal review (F2-03b): journaled approvals; the approver is the QA identity in Settings.

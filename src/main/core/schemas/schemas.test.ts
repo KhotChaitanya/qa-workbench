@@ -26,6 +26,10 @@ const valid: Record<DataKind, () => Record<string, unknown>> = {
     schemaVersion: 1,
     profiles: { p0000000b: { days: { '2026-12-29': { inputTokens: 1, cachedInputTokens: 2, cacheWriteTokens: 0, outputTokens: 3, requests: 1 } }, lastQuota: { at: T } } },
   }),
+  aiAnswers: () => ({
+    schemaVersion: 1,
+    proposals: { 'f81d4fae-7dec-11d0-a765-00a0c91e6bf6': { at: T, profileId: 'p0000000c', model: 'claude-test', turns: 3, fallbackTurns: 1, answeredBy: { 'claude-other': 1 } } },
+  }),
   workbench: () => ({ schemaVersion: 1, qaIdentity: { name: 'Asha', code: 'AS' } }),
   app: () => ({
     schemaVersion: 1, name: 'Demo', slug: 'demo', platforms: ['web', 'android'],
