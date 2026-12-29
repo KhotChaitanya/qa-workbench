@@ -28,7 +28,9 @@ import { TestCaseStore } from './core/testCases/testCaseStore';
 import { CaseImport } from './core/testCases/caseImport';
 import { SOURCE_SYNC_JOB, SourceSync } from './core/source/sourceSync';
 import { ClaudeStatus } from './core/ai/claudeStatus';
-import { AiProfiles } from './core/ai/aiProfiles';
+import { AiProfiles, SerialQueue } from './core/ai/aiProfiles';
+import { AiStatus } from './core/ai/aiStatus';
+import { AiUsageLedger } from './core/ai/aiUsage';
 import { JiraSettings } from './core/jira/jiraSettings';
 import { AccountRegistry } from './core/accounts/accountRegistry';
 import { JobWorkspaces } from './core/ai/jobWorkspace';
@@ -237,13 +239,18 @@ if (!app.requestSingleInstanceLock()) {
     // AI status (F1-06a): settings of this machine in userData/ai.json.
     const userStore = new FileStore(app.getPath('userData'), { gate: new SchemaVersionGate() });
     // AI profiles (UA-09): the first start of this version creates ai-profiles.json before anything can
-    // write ai.json (design §3.9; IPC and registerIpc come later, the window last). IPC: UA-10; dispatch: UA-08a.
-    const migrated = await new AiProfiles(userStore, secrets).ensure().catch((e: unknown) => {
+    // write ai.json (design §3.9; IPC and registerIpc come later, the window last). One instance and one
+    // settings queue for profiles and the usage ledger. AI jobs take their readiness and profile snapshot
+    // from AiStatus (UA-08a); the renderer still reads the Claude Code status until UA-10.
+    const aiQueue = new SerialQueue();
+    const aiProfiles = new AiProfiles(userStore, secrets, aiQueue);
+    const migrated = await aiProfiles.ensure().catch((e: unknown) => {
       console.error('AI profiles setup failed:', (e as Error).message);
       return 'exists' as const;
     });
     if (migrated !== 'exists') console.warn(`AI profiles created (${migrated === 'upgrade' ? 'Claude Code kept active' : 'new install, no provider active'})`);
-    const aiStatus = new ClaudeStatus(userStore);
+    const claudeStatus = new ClaudeStatus(userStore);
+    const aiStatus = new AiStatus(aiProfiles, secrets, claudeStatus, new AiUsageLedger(userStore, aiQueue));
     // Settings (F1-06b): workbench.yaml form; Jira site/email in userData/jira.json, token in SecretStore.
     const workbenchSettings = new WorkbenchSettings(currentStore);
     const jiraSettings = new JiraSettings(userStore, secrets);
@@ -261,7 +268,7 @@ if (!app.requestSingleInstanceLock()) {
       workspaces: jobWorkspaces,
       proposals,
       baseline: (ctx, slug) => sourceSync.baseline(ctx, slug),
-      aiStatus: (refresh) => aiStatus.status(refresh),
+      aiCheck: (refresh) => aiStatus.check(refresh),
       files: new InvocationFiles(app.getPath('userData')),
       platform: process.platform,
       home: app.getPath('home'),
@@ -326,7 +333,7 @@ if (!app.requestSingleInstanceLock()) {
       testCases,
       caseImport: new CaseImport(currentStore, sheets, testCases),
       source: sourceSync,
-      ai: aiStatus,
+      ai: claudeStatus,
       workbench: workbenchSettings,
       jira: jiraSettings,
       accounts,

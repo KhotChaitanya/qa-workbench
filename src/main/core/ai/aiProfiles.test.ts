@@ -302,6 +302,20 @@ describe('AiProfiles: acceptance, activation, removal, tests (§2.1, G3r B2)', (
     expect((await profiles.remove('p00000001')).ok).toBe(false);
   });
 
+  it('records a test result only for the current origin and model of the profile (a stale test or job never marks a changed profile)', async () => {
+    const { profiles } = env();
+    await profiles.ensure();
+    const p = await added(profiles);
+    const G = 'https://generativelanguage.googleapis.com';
+    for (const stale of [{ origin: 'https://old.example.com', model: 'gemini-test' }, { origin: G, model: 'gemini-old' }, {}]) {
+      const r = await profiles.recordTest(p.id, { ok: false, message: 'HTTP 401', ...stale });
+      expect(!r.ok && r.errors[0]).toBe('The profile changed while it was being tested. Test it again.');
+    }
+    expect(ok(await profiles.list()).profiles[1]!.profile.lastTest).toBeUndefined();
+    expect((await profiles.recordTest(p.id, { ok: true, message: 'ok', origin: G, model: 'gemini-test' })).ok).toBe(true);
+    expect((await profiles.recordTest('p0000ffff', { ok: true, message: 'ok', origin: G, model: 'gemini-test' })).ok).toBe(false);
+  });
+
   it('records test results: origin and model for API profiles, neither for Claude Code; messages cut to 500', async () => {
     const { profiles } = env();
     await profiles.ensure();

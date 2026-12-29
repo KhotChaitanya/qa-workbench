@@ -11,6 +11,7 @@ import type { ClaudeRunInput, ClaudeRunOutcome } from '../ai/claudeAdapter';
 import { InvocationFiles } from '../ai/claudeInvocation';
 import type { ResultEvent } from '../ai/claudeStream';
 import type { ClaudeStatusView } from '../ai/claudeStatus';
+import { claudeCheck } from '../ai/__fixtures__/aiCheck';
 import { JobWorkspaces } from '../ai/jobWorkspace';
 import { Proposals, type OutFile } from '../ai/proposals';
 import type { SourceBaseline } from '../source/sourceSync';
@@ -180,7 +181,7 @@ const deps = (): AiJobDeps => ({
   workspaces: new JobWorkspaces(() => store, async () => base),
   proposals: new Proposals(() => store),
   baseline: async () => base,
-  aiStatus: async () => status,
+  aiCheck: async () => claudeCheck(status),
   files: new InvocationFiles(path.join(root, 'ud')),
   platform: 'darwin',
   home: '/Users/qa',

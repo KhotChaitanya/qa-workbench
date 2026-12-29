@@ -8,6 +8,8 @@ import {
   NUDGE,
   RESULT_MAX_CHARS,
   buildFirstMessage,
+  inlineFits,
+  inputListMessage,
   formatToolLog,
   type EngineBudget,
   type EngineInput,
@@ -308,6 +310,11 @@ describe('buildFirstMessage and formatToolLog', () => {
     expect(listed.inlined).toBe(false);
     expect(listed.text).toBe('TASK\n\nThe input files are too large to include here. Read them with read_file (in parts) or search_files:\n- inputs/notes.md (4 KB)');
     expect(buildFirstMessage('TASK', [], 10)).toEqual({ text: 'TASK', inlined: false });
+    // Size-based decision (UA-08a: the job passes byte counts, never reading large inputs): 40 % of the context.
+    expect(inlineFits([{ name: 'a', size: 1559 }], 1000)).toBe(true); // (1559 + 1 + 40) / 4 = 400 tokens
+    expect(inlineFits([{ name: 'a', size: 1560 }], 1000)).toBe(false);
+    expect(inlineFits([], 1000)).toBe(false);
+    expect(inputListMessage('TASK', [{ name: 'notes.md', size: 4096 }])).toBe(listed.text);
   });
 
   it('logs paths and sizes, never search text or written content', () => {

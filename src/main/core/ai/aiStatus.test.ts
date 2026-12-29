@@ -109,8 +109,11 @@ describe('AiStatus: API profiles (§2.1, §3.8)', () => {
     const id = await readyApi(e);
     await must(e.profiles.save(custom({ id, model: 'm2' })));
     expect((await e.status.status()).blockers).toEqual([expect.stringMatching(/Test the connection of "Custom" \(m2 at a\.example\.com\)/)]);
-    await must(e.profiles.recordTest(id, { ok: true, message: 'ok', origin: 'https://elsewhere.example.com', model: 'm2' }));
-    expect((await e.status.status()).blockers).toEqual([expect.stringMatching(/Test the connection of "Custom"/)]); // a test of another address does not count
+    // recordTest refuses a result for another address (UA-08a), so put one into the file: it must not count.
+    const f = JSON.parse(await fs.readFile(path.join(userData, AI_PROFILES_FILE), 'utf8')) as { profiles: Record<string, unknown>[] };
+    f.profiles[1]!.lastTest = { at: T0.toISOString(), ok: true, message: 'ok', origin: 'https://elsewhere.example.com', model: 'm2' };
+    await e.store.writeAtomic(AI_PROFILES_FILE, JSON.stringify(f));
+    expect((await e.status.status()).blockers).toEqual([expect.stringMatching(/Test the connection of "Custom"/)]);
     await must(e.profiles.recordTest(id, { ok: false, message: 'HTTP 401: invalid key.', origin: A, model: 'm2' }));
     expect((await e.status.status()).blockers).toEqual([expect.stringMatching(/last connection test of "Custom" failed: HTTP 401: invalid key\. Fix it/)]);
   });

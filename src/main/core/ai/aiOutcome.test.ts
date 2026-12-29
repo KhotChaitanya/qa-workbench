@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { classifyOutcome } from './aiOutcome';
+import { classifyEngineError, classifyEngineResult, classifyOutcome, QUOTA_MESSAGE } from './aiOutcome';
+import type { EngineResult } from './engine/agentEngine';
+import { AuthError, QuotaError, RequestError, TransientError } from './engine/types';
 import type { ClaudeRunOutcome } from './claudeAdapter';
 import type { RateLimitEvent, ResultEvent } from './claudeStream';
 
@@ -56,5 +58,33 @@ describe('classifyOutcome (design §3.1 status mapping)', () => {
   it('epoch 0 or junk is no reset time', () => {
     expect(classifyOutcome(outcome({ limit: { resetsAt: 0, rateLimitType: null } }), 30)).toEqual({ kind: 'usage-limit', resetsAt: null });
     expect(classifyOutcome(outcome({ result: err({ text: 'usage limit reached|12345678901234' }) }), 30)).toEqual({ kind: 'usage-limit', resetsAt: null });
+  });
+});
+
+describe('engine outcome (UA-08a, Universal AI design §3.7)', () => {
+  const stats = { turns: 3, usage: { input: 1, cachedInput: 0, cacheWrite: 0, output: 1 }, usedTokens: 2, usageEstimated: false, turnsByModel: { m: 3 }, fallbackTurns: 0 };
+  const failed = (reason: Extract<EngineResult, { status: 'failed' }>['reason'], message: string): EngineResult => ({ status: 'failed', reason, message, ...stats });
+
+  it('done goes on to the end gates; engine stops fail with the reason; the daily cap waits until the next local midnight', () => {
+    expect(classifyEngineResult({ status: 'done', ...stats }, new Date())).toEqual({ kind: 'done', stats: { status: 'done', ...stats } });
+    expect(classifyEngineResult(failed('turns', 'The task needed more than 40 turns.'), new Date())).toEqual({ kind: 'failed', message: 'The task needed more than 40 turns. Nothing was applied.' });
+    expect(classifyEngineResult(failed('finish', 'The output was not accepted after 3 attempts: a; b'), new Date())).toEqual({ kind: 'failed', message: 'The output was not accepted after 3 attempts: a; b. Nothing was applied.' });
+    expect(classifyEngineResult(failed('cap', 'The daily token cap of "Local" is reached.'), new Date(2026, 11, 29, 23, 59))).toEqual({
+      kind: 'usage-limit',
+      resetsAt: new Date(2026, 11, 30),
+      message: 'The daily token cap of "Local" is reached.',
+    });
+  });
+
+  it('provider errors: key refused, quota (billing text or the usual text with the reset), request and transient failures; anything else is not ours to map', () => {
+    expect(classifyEngineError(new AuthError(401, 'The provider rejected the API key (HTTP 401). Check the key in Settings.'))).toEqual({ kind: 'key-refused', message: 'The provider rejected the API key (HTTP 401). Check the key in Settings.' });
+    expect(classifyEngineError(new QuotaError('No credit left.', { retryAfterMs: null, retryable: false }))).toEqual({ kind: 'usage-limit', resetsAt: null, message: 'No credit left.' });
+    expect(classifyEngineError(new QuotaError('429', { retryAfterMs: 1000, retryable: true, resetsAt: Date.UTC(2026, 11, 29, 16) }))).toEqual({ kind: 'usage-limit', resetsAt: new Date(Date.UTC(2026, 11, 29, 16)), message: QUOTA_MESSAGE });
+    expect(classifyEngineError(new RequestError(404, 'Model not found'))).toEqual({ kind: 'failed', message: 'Model not found. Nothing was applied.' });
+    expect(classifyEngineError(new TransientError('The provider did not answer in time.', null, 'timeout'))).toEqual({ kind: 'failed', message: 'The provider did not answer in time. Nothing was applied.' });
+    const long = classifyEngineError(new RequestError(400, `${'word '.repeat(80)}\n\tend`));
+    expect(long?.kind === 'failed' && long.message).toBe(`${'word '.repeat(80).trim().slice(0, 199)}… Nothing was applied.`); // cut to 200, no full stop after the ellipsis
+    expect(classifyEngineError(new DOMException('The operation was aborted.', 'AbortError'))).toBeNull();
+    expect(classifyEngineError(new TypeError('a bug'))).toBeNull();
   });
 });

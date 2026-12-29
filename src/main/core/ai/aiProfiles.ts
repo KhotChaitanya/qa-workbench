@@ -493,11 +493,17 @@ export class AiProfiles {
     });
   }
 
-  /** Test connection result (UA-11); the message is already scrubbed by the caller. */
+  /**
+   * Records a connection test result (UA-11) or a key the provider refused during a job (UA-08a, §3.7);
+   * the message is already scrubbed by the caller. For an API profile only when the result is for the
+   * profile's current origin and model: a test or job that ran against an older address or model never
+   * marks the changed profile.
+   */
   recordTest(id: string, result: { ok: boolean; message: string; origin?: string; model?: string }): Promise<Change> {
     return this.change(async (f) => {
       const p = f.profiles.find((x) => x.id === id);
       if (!p) return ['This AI profile no longer exists.'];
+      if (isApi(p) && (result.origin !== new URL(p.baseUrl).origin || result.model !== p.model)) return ['The profile changed while it was being tested. Test it again.'];
       p.lastTest = {
         at: this.now(),
         ok: result.ok,
