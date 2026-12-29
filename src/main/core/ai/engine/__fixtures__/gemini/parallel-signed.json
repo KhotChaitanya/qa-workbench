@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "label": "gemini parallel-signed (hand-written from the API reference; error details [inferred]; replace with a recording when one exists)",
+  "recordedAt": "2026-12-29T00:00:00.000Z",
+  "model": "gemini-test",
+  "request": {
+    "method": "POST",
+    "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-test:generateContent",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "contents": [
+        {
+          "role": "user",
+          "parts": [
+            {
+              "text": "u"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "candidates": [
+        {
+          "content": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "Reading both.",
+                "thought": true
+              },
+              {
+                "functionCall": {
+                  "id": "fc-2",
+                  "name": "read_file",
+                  "args": {
+                    "path": "inputs/a.md"
+                  }
+                },
+                "thoughtSignature": "CiQBsig-two=="
+              },
+              {
+                "functionCall": {
+                  "id": "fc-3",
+                  "name": "read_file",
+                  "args": {
+                    "path": "inputs/b.md"
+                  }
+                }
+              }
+            ]
+          },
+          "finishReason": "STOP",
+          "index": 0
+        }
+      ],
+      "modelVersion": "gemini-test-001",
+      "responseId": "r1",
+      "usageMetadata": {
+        "promptTokenCount": 5000,
+        "cachedContentTokenCount": 4096,
+        "candidatesTokenCount": 60,
+        "thoughtsTokenCount": 140,
+        "toolUsePromptTokenCount": 0,
+        "totalTokenCount": 5200
+      }
+    }
+  }
+}
