@@ -32,11 +32,17 @@ export class OutputError extends Error {
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,99}$/;
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
-const MAX_DEPTH = 4;
+/** Folder levels collectOut accepts under out/. */
+export const MAX_OUT_DEPTH = 4;
 export const PROPOSAL_FILE = 'proposal.json';
 
+/** True for a name collectOut accepts: plain characters, no trailing dot or space, not a Windows reserved name. */
+export function isPlainOutName(name: string): boolean {
+  return NAME_RE.test(name) && !name.endsWith('.') && !name.endsWith(' ') && !WINDOWS_RESERVED.test(name);
+}
+
 function checkName(rel: string, name: string): void {
-  if (!NAME_RE.test(name) || name.endsWith('.') || name.endsWith(' ') || WINDOWS_RESERVED.test(name)) throw new OutputError(`out/${rel} is not a plain file name.`);
+  if (!isPlainOutName(name)) throw new OutputError(`out/${rel} is not a plain file name.`);
 }
 
 /** sha256 over the sorted list of [path, sha256(bytes)]: the hash shown to the approver (FRS §3.6). */
@@ -72,7 +78,7 @@ export class Proposals {
         if (seen.has(key)) throw new OutputError(`out/${p} differs from another output name only in case.`);
         seen.add(key);
         if (e.isDirectory()) {
-          if (depth >= MAX_DEPTH) throw new OutputError(`out/${p} is nested more than ${MAX_DEPTH} levels deep.`);
+          if (depth >= MAX_OUT_DEPTH) throw new OutputError(`out/${p} is nested more than ${MAX_OUT_DEPTH} levels deep.`);
           await walk(p, depth + 1);
         } else if (e.isFile()) {
           if (!rel && e.name.toLowerCase() === PROPOSAL_FILE) throw new OutputError(`out/${PROPOSAL_FILE} is reserved for the app.`);
