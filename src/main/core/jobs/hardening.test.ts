@@ -147,8 +147,10 @@ describe.runIf(posix)('PID files and orphan sweep', () => {
     // wait until a snapshot has recorded the grandchild's own group (no fixed sleep: slow under load)
     const until = Date.now() + 5000;
     for (;;) {
-      const names = await fs.readdir(registry.dir).catch(() => []);
-      const f = names[0] ? (JSON.parse(await fs.readFile(path.join(registry.dir, names[0]), 'utf8')) as { groups: { pgid: number }[] }) : null;
+      // Only finished files: an atomic write's .tmp file can be renamed away between readdir and readFile.
+      const names = (await fs.readdir(registry.dir).catch(() => [] as string[])).filter((n) => n.endsWith('.json'));
+      const text = names[0] ? await fs.readFile(path.join(registry.dir, names[0]), 'utf8').catch(() => null) : null;
+      const f = text ? (JSON.parse(text) as { groups: { pgid: number }[] }) : null;
       if (f?.groups.some((g) => g.pgid === pids[2]) || Date.now() > until) break;
       await sleep(25);
     }
