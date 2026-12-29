@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "label": "openai-responses two-calls (hand-written from the docs read in S-U4, no live call; replace with a recording when a key exists)",
+  "recordedAt": "2026-12-29T00:00:00.000Z",
+  "model": "gpt-test",
+  "request": {
+    "method": "POST",
+    "url": "https://api.openai.com/v1/responses",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "model": "gpt-test",
+      "input": [
+        {
+          "type": "message",
+          "role": "user",
+          "content": "u"
+        }
+      ],
+      "store": false
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-request-id": "req_resp01"
+    },
+    "body": {
+      "id": "resp_test",
+      "object": "response",
+      "created_at": 1767000000,
+      "status": "completed",
+      "error": null,
+      "incomplete_details": null,
+      "model": "gpt-test-2026-01-01",
+      "output": [
+        {
+          "id": "rs_t02",
+          "type": "reasoning",
+          "summary": [],
+          "encrypted_content": "encTestB1"
+        },
+        {
+          "id": "fc_t02",
+          "type": "function_call",
+          "status": "completed",
+          "call_id": "call_t02",
+          "name": "read_file",
+          "arguments": "{\"path\":\"inputs/a.md\"}"
+        },
+        {
+          "id": "fc_t03",
+          "type": "function_call",
+          "status": "completed",
+          "call_id": "call_t03",
+          "name": "list_files",
+          "arguments": "{\"dir\":\"inputs\"}"
+        }
+      ],
+      "store": false,
+      "usage": {
+        "input_tokens": 6000,
+        "input_tokens_details": {
+          "cached_tokens": 4096,
+          "cache_write_tokens": 1024
+        },
+        "output_tokens": 300,
+        "output_tokens_details": {
+          "reasoning_tokens": 100
+        },
+        "total_tokens": 6300
+      }
+    }
+  }
+}
