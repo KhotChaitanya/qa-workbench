@@ -89,8 +89,18 @@ export interface CompleteResult {
   usageEstimated: boolean;
 }
 
+/** A model's own limits as the provider reports them; null when it does not say (Test connection, UA-11). */
+export interface ModelInfo {
+  /** The provider's id for the model (an alias resolves to it). */
+  id: string;
+  maxInputTokens: number | null;
+  maxOutputTokens: number | null;
+}
+
 export interface ProviderAdapter {
   complete(req: CompleteRequest): Promise<CompleteResult>;
+  /** Only where the provider has a model lookup worth asking (Anthropic `GET /v1/models/<id>`). */
+  modelInfo?(model: string, signal: AbortSignal): Promise<ModelInfo>;
 }
 
 /** Full prompt size of a request: what counts against the context window and the budget (§3.3, G3r M5). */

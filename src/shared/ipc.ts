@@ -101,6 +101,21 @@ const aiProfilesView = z.union([
   z.object({ state: z.literal('damaged'), problem: z.string() }),
 ]);
 const aiChange = z.union([z.object({ ok: z.literal(true), view: aiProfilesView }), z.object({ ok: z.literal(false), errors: z.array(z.string()) })]);
+/** Test connection (UA-11): what was checked, plain language; `steps` for API profiles only. */
+const aiTestStep = z.enum(['ok', 'failed', 'unknown']);
+const aiTestReport = z.object({
+  passed: z.boolean(),
+  message: z.string(),
+  steps: z.object({ reachable: aiTestStep, authenticated: aiTestStep, modelFound: aiTestStep, toolCalling: aiTestStep }).nullable(),
+  answeredBy: z.string().nullable(),
+  modelLimits: z.object({ maxInputTokens: z.number().int().nullable(), maxOutputTokens: z.number().int().nullable() }).nullable(),
+  durationMs: z.number().int(),
+});
+/** `ok: false`: the test could not run (no key yet, profile gone). `notSaved`: it ran, but the profile changed meanwhile. */
+const aiTestRun = z.union([
+  z.object({ ok: z.literal(true), report: aiTestReport, notSaved: z.string().nullable(), view: aiProfilesView }),
+  z.object({ ok: z.literal(false), errors: z.array(z.string()) }),
+]);
 /** Profile fields only, strict: no key travels with them (keys: ai.profiles.setKey). Ranges and formats are checked in the main process. */
 const aiProfileSave = z.union([
   z.object({ id: aiProfileId.optional(), kind: z.literal('claude-code'), name: z.string().max(300) }).strict(),
@@ -599,6 +614,8 @@ export const ipcSchemas = {
   'ai.profiles.acceptPrivacy': { request: z.object({ id: aiProfileId, origin: z.string().max(300).optional() }).strict(), response: aiChange },
   /** Reset AI settings (§3.8, G3 m9): deletes ai-profiles.json and every stored AI key; Claude Code comes back inactive and not accepted. The renderer asks for a confirmation first. */
   'ai.profiles.reset': { request: empty, response: aiProfilesView },
+  /** Test connection (UA-11): one ping request for an API profile, a status refresh for Claude Code. */
+  'ai.profiles.test': { request: z.object({ id: aiProfileId }).strict(), response: aiTestRun },
   /** workbench.yaml as a Settings form (F1-06b, FR-17 AC3) and its hash. */
   'settings.get': { request: empty, response: z.object({ form: workbenchForm, hash: z.string().nullable() }) },
   /** Saves the form if workbench.yaml is unchanged since settings.get; the main process normalises and validates. */

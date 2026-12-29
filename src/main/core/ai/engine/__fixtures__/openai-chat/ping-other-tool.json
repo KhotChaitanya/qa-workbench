@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "label": "openai-chat ping-other-tool (hand-written for Test connection, UA-11; shape as the adapter's other fixtures; no live call; replace with a recording when one exists)",
+  "recordedAt": "2026-12-29T00:00:00.000Z",
+  "model": "gpt-test",
+  "request": {
+    "method": "POST",
+    "url": "https://api.openai.com/v1/chat/completions",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "model": "gpt-test",
+      "messages": [
+        {
+          "role": "system",
+          "content": "Reply by calling the tool."
+        },
+        {
+          "role": "user",
+          "content": "Call ping with value 'ok'."
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "id": "chatcmpl-ping",
+      "object": "chat.completion",
+      "created": 1767000000,
+      "model": "gpt-test-2026-12-01",
+      "choices": [
+        {
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "call_ping3",
+                "type": "function",
+                "function": {
+                  "name": "read_file",
+                  "arguments": "{\"path\":\"x\"}"
+                }
+              }
+            ]
+          },
+          "finish_reason": "tool_calls"
+        }
+      ],
+      "usage": {
+        "prompt_tokens": 61,
+        "completion_tokens": 14,
+        "total_tokens": 75
+      }
+    }
+  }
+}

@@ -7,6 +7,7 @@ import type { IpcResponse } from '../shared/ipc';
 import { isApi, type Change, type LastTest, type ProfileView, type ProfilesView, type Qualification } from './core/ai/aiProfiles';
 import type { AiStatusView } from './core/ai/aiStatus';
 import type { ClaudeStatusView } from './core/ai/claudeStatus';
+import type { TestRun } from './core/ai/connectionTest';
 
 type ProfilesDto = IpcResponse<'ai.profiles.list'>;
 type ProfileDto = Extract<ProfilesDto, { state: 'ok' }>['profiles'][number];
@@ -59,6 +60,25 @@ export function profilesDto(v: ProfilesView): ProfilesDto {
 
 export function changeDto(c: Change): IpcResponse<'ai.profiles.save'> {
   return c.ok ? { ok: true, view: profilesDto(c.view) } : { ok: false, errors: [...c.errors] };
+}
+
+export function testDto(t: TestRun): IpcResponse<'ai.profiles.test'> {
+  if (!t.ok) return { ok: false, errors: [...t.errors] };
+  const r = t.report;
+  const s = r.steps;
+  return {
+    ok: true,
+    report: {
+      passed: r.passed,
+      message: r.message,
+      steps: s && { reachable: s.reachable, authenticated: s.authenticated, modelFound: s.modelFound, toolCalling: s.toolCalling },
+      answeredBy: r.answeredBy,
+      modelLimits: r.modelLimits && { maxInputTokens: r.modelLimits.maxInputTokens, maxOutputTokens: r.modelLimits.maxOutputTokens },
+      durationMs: Math.round(r.durationMs),
+    },
+    notSaved: t.notSaved,
+    view: profilesDto(t.view),
+  };
 }
 
 export function statusDto(s: AiStatusView): IpcResponse<'ai.status'> {

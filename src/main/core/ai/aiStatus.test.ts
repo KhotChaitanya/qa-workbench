@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FileStore } from '../fileStore';
 import { SchemaVersionGate } from '../schemaVersionGate';
 import { SecretStore, type SecretCrypto } from '../secrets/secretStore';
-import { AI_PROFILES_FILE, AiProfiles, SerialQueue, type SaveInput } from './aiProfiles';
+import { AI_PROFILES_FILE, AiProfiles, keyFingerprint, SerialQueue, type SaveInput } from './aiProfiles';
 import { AiStatus, NO_PROFILE_TEXT } from './aiStatus';
 import { AiUsageLedger } from './aiUsage';
 import type { ClaudeStatusView } from './claudeStatus';
@@ -74,7 +74,7 @@ async function readyApi(e: ReturnType<typeof env>) {
   const id = 'p00000002';
   await must(e.profiles.setKey(id, KEY));
   await must(e.profiles.acceptPrivacy(id, A));
-  await must(e.profiles.recordTest(id, { ok: true, message: 'ok', origin: A, model: 'm1' }));
+  await must(e.profiles.recordTest(id, { ok: true, message: 'ok', target: { origin: A, model: 'm1', keyFingerprint: keyFingerprint(KEY) } }));
   await must(e.profiles.activate(id));
   return id;
 }
@@ -114,7 +114,7 @@ describe('AiStatus: API profiles (§2.1, §3.8)', () => {
     f.profiles[1]!.lastTest = { at: T0.toISOString(), ok: true, message: 'ok', origin: 'https://elsewhere.example.com', model: 'm2' };
     await e.store.writeAtomic(AI_PROFILES_FILE, JSON.stringify(f));
     expect((await e.status.status()).blockers).toEqual([expect.stringMatching(/Test the connection of "Custom"/)]);
-    await must(e.profiles.recordTest(id, { ok: false, message: 'HTTP 401: invalid key.', origin: A, model: 'm2' }));
+    await must(e.profiles.recordTest(id, { ok: false, message: 'HTTP 401: invalid key.', target: { origin: A, model: 'm2', keyFingerprint: keyFingerprint(KEY) } }));
     expect((await e.status.status()).blockers).toEqual([expect.stringMatching(/last connection test of "Custom" failed: HTTP 401: invalid key\. Fix it/)]);
   });
 
@@ -143,7 +143,7 @@ describe('AiStatus: API profiles (§2.1, §3.8)', () => {
     await e.profiles.ensure();
     await must(e.profiles.save({ kind: 'openai-chat', name: 'Local', preset: 'ollama', model: 'llama3' }));
     await must(e.profiles.acceptPrivacy('p00000002', 'http://localhost:11434'));
-    await must(e.profiles.recordTest('p00000002', { ok: true, message: 'ok', origin: 'http://localhost:11434', model: 'llama3' }));
+    await must(e.profiles.recordTest('p00000002', { ok: true, message: 'ok', target: { origin: 'http://localhost:11434', model: 'llama3', keyFingerprint: null } }));
     await must(e.profiles.activate('p00000002'));
     expect(await e.status.status()).toMatchObject({ ready: true, key: 'not-needed', blockers: [] });
   });
@@ -169,7 +169,7 @@ describe('AiStatus: API profiles (§2.1, §3.8)', () => {
     await must(e.profiles.save({ kind: 'anthropic', name: 'Claude API', preset: 'anthropic', model: 'claude-sonnet-5-6' }));
     await must(e.profiles.setKey('p00000003', KEY));
     await must(e.profiles.acceptPrivacy('p00000003', 'https://api.anthropic.com'));
-    await must(e.profiles.recordTest('p00000003', { ok: true, message: 'ok', origin: 'https://api.anthropic.com', model: 'claude-sonnet-5-6' }));
+    await must(e.profiles.recordTest('p00000003', { ok: true, message: 'ok', target: { origin: 'https://api.anthropic.com', model: 'claude-sonnet-5-6', keyFingerprint: keyFingerprint(KEY) } }));
     await must(e.profiles.activate('p00000003'));
     expect((await e.status.status()).warnings).toEqual([expect.stringMatching(/qualification/), expect.stringMatching(/untested/)]);
   });

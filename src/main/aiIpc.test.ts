@@ -1,5 +1,5 @@
-// UA-10: the ai.* IPC channels through the real registerIpc and handle() (sender check, request schema),
-// with the real AI services behind them. Every response must match its contract exactly (no field
+// UA-10, UA-11: the ai.* IPC channels through the real registerIpc and handle() (sender check, request
+// schema), with the real AI services behind them (Test connection on a replayed provider answer). Every response must match its contract exactly (no field
 // beyond the schema) and never hold the API key or an 8-character piece of it.
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
@@ -26,10 +26,12 @@ vi.mock('better-sqlite3', () => ({ default: class {} }));
 
 import { CHANNELS, type Channel } from '../shared/channels';
 import { ipcSchemas, type IpcRequest, type IpcResponse } from '../shared/ipc';
-import { AI_PROFILES_FILE, AiProfiles, SerialQueue, type ApiProfile } from './core/ai/aiProfiles';
+import { AI_PROFILES_FILE, AiProfiles, keyFingerprint, SerialQueue, type ApiProfile } from './core/ai/aiProfiles';
 import { AiStatus } from './core/ai/aiStatus';
 import { AiUsageLedger } from './core/ai/aiUsage';
 import { ClaudeStatus, type ExecFn } from './core/ai/claudeStatus';
+import { ConnectionTest } from './core/ai/connectionTest';
+import { createReplayFetch, parseRecording } from './core/ai/engine/recording';
 import { FileStore } from './core/fileStore';
 import { SchemaVersionGate } from './core/schemaVersionGate';
 import { SecretStore, type SecretCrypto } from './core/secrets/secretStore';
@@ -83,10 +85,14 @@ async function env() {
     args[0] === '--version' ? { code: 0, stdout: '2.1.348 (Claude Code)\n' } : { code: 0, stdout: JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: 'someone@example.test' }) };
   const claudeCode = new ClaudeStatus(store, { platform: 'darwin', home, env: { PATH: '/usr/bin:/bin', HOME: home }, exec, now: () => T0 });
   const status = new AiStatus(profiles, secrets, claudeCode, usage, { now: () => T0 });
+  // Test connection answers from a hand-written fixture; no provider is called.
+  const pingOk = parseRecording(JSON.parse(await fs.readFile(path.join(__dirname, 'core', 'ai', 'engine', '__fixtures__', 'gemini', 'ping-ok.json'), 'utf8')));
+  const replay = createReplayFetch([pingOk]);
+  const test = new ConnectionTest({ profiles, secrets, usage, claude: claudeCode, fetch: replay.fetch, userAgent: 'QA-Workbench/test', now: () => T0.getTime() });
   await profiles.ensure();
   // Only the AI services are given; the other handlers are registered but never called here.
-  registerIpc(undefined, { ai: { profiles, status, claudeCode } } as unknown as Services);
-  return { store, secrets, profiles, usage, crypt, bin };
+  registerIpc(undefined, { ai: { profiles, status, claudeCode, test } } as unknown as Services);
+  return { store, secrets, profiles, usage, crypt, bin, replay };
 }
 
 const called = new Set<Channel>();
@@ -163,8 +169,25 @@ describe('ai.* IPC (UA-10, Universal AI §3.8)', () => {
     expect(st).toMatchObject({ ready: false, key: 'ok', profile: { id, name: 'Gemini', kind: 'gemini', model: 'gemini-test', host: 'generativelanguage.googleapis.com' }, lastQuota: null });
     expect(st.blockers).toEqual(['Test the connection of "Gemini" (gemini-test at generativelanguage.googleapis.com) in Settings.']);
 
+    // Test connection (UA-11): one ping on the profile's adapter; a pass clears the test blocker.
+    const tested = await call('ai.profiles.test', { id });
+    if (!tested.ok) throw new Error(tested.errors.join(' '));
+    expect(tested.report).toEqual({
+      passed: true,
+      message: 'Connection works: generativelanguage.googleapis.com accepted the key and gemini-test-001 called the test tool (0.0 s).',
+      steps: { reachable: 'ok', authenticated: 'ok', modelFound: 'ok', toolCalling: 'ok' },
+      answeredBy: 'gemini-test-001',
+      modelLimits: null,
+      durationMs: 0,
+    });
+    expect(tested.notSaved).toBeNull();
+    expect(profileOf(tested.view, id).lastTest).toEqual({ at: T0.toISOString(), ok: true, message: tested.report.message, origin: GEMINI_ORIGIN, model: 'gemini-test' });
+    expect(e.replay.calls.map((c) => [c.method, c.url, c.headers['x-goog-api-key'] === KEY])).toEqual([['POST', 'https://generativelanguage.googleapis.com/v1beta/models/gemini-test:generateContent', true]]);
+    st = await call('ai.status', { refresh: false });
+    expect(st).toMatchObject({ ready: true, blockers: [] });
+
     // A provider that echoed the key, recorded by a caller that did not scrub it: still never shown.
-    await e.profiles.recordTest(id, { ok: false, message: `API key ${KEY} not valid (key ends ${KEY.slice(-12)})`, origin: GEMINI_ORIGIN, model: 'gemini-test' });
+    await e.profiles.recordTest(id, { ok: false, message: `API key ${KEY} not valid (key ends ${KEY.slice(-12)})`, target: { origin: GEMINI_ORIGIN, model: 'gemini-test', keyFingerprint: keyFingerprint(KEY) } });
     const file = JSON.parse(await fs.readFile(path.join(userData, AI_PROFILES_FILE), 'utf8')) as { profiles: ApiProfile[] };
     const stored = file.profiles.find((p) => p.id === id);
     if (stored) stored.qualification = { at: T0.toISOString(), model: 'gemini-test', evalVersion: 1, passed: false, summary: `weak; it printed ${KEY.slice(3, 20)}` };
@@ -190,6 +213,10 @@ describe('ai.* IPC (UA-10, Universal AI §3.8)', () => {
     expect(await call('ai.chooseBinary', { auto: false })).toMatchObject({ ok: true, status: { binary: { path: e.bin, source: 'settings' } } });
     expect(await call('ai.chooseBinary', { auto: true })).toMatchObject({ ok: true, status: { binary: { source: 'install' } } });
     expect(await call('ai.setPersonalInstructions', { accepted: true })).toMatchObject({ personal: { accepted: true } });
+    // Test connection of Claude Code is a status refresh: no steps, model or limits, and no account e-mail.
+    const cc = await call('ai.profiles.test', { id: claudeId });
+    expect(cc).toMatchObject({ ok: true, notSaved: null, report: { passed: true, message: 'Claude Code 2.1.348 is installed and signed in.', steps: null, answeredBy: null, modelLimits: null } });
+    expect(JSON.stringify(cc)).not.toContain('someone@example.test');
 
     // Claude Code switched on by id (G3r M7): no model, host or key.
     v = ok(await call('ai.profiles.acceptPrivacy', { id: claudeId }));
@@ -227,6 +254,9 @@ describe('ai.* IPC (UA-10, Universal AI §3.8)', () => {
     expect(await refused('ai.profiles.setKey', { id, key: KEY }, { senderFrame: { url: 'https://evil.example/', parent: null } })).toMatch(/untrusted sender/);
     expect(await refused('ai.profiles.setKey', { id, key: KEY }, { senderFrame: { url: 'app://qawb/index.html', parent: {} } })).toMatch(/untrusted sender/);
     expect(await refused('ai.profiles.list', {}, { senderFrame: null })).toMatch(/untrusted sender/);
+    await refused('ai.profiles.test', { id: 'not-an-id' });
+    await refused('ai.profiles.test', { id, key: KEY });
+    expect(await refused('ai.profiles.test', { id }, { senderFrame: { url: 'https://evil.example/', parent: null } })).toMatch(/untrusted sender/);
     expect(await e.secrets.refs('ai:')).toEqual([]);
 
     // Refused in the main process with a plain text, never the key.
@@ -243,6 +273,10 @@ describe('ai.* IPC (UA-10, Universal AI §3.8)', () => {
     expect(await call('ai.profiles.acceptPrivacy', { id, origin: 'https://other.example.com' })).toEqual({ ok: false, errors: ['The provider address changed. Review where the data goes, then accept again.'] });
     expect(await call('ai.profiles.acceptPrivacy', { id })).toEqual({ ok: false, errors: ['The provider address changed. Review where the data goes, then accept again.'] });
     expect(await call('ai.profiles.activate', { id: claudeId })).toEqual({ ok: false, errors: ['First accept that documents, release notes and source are sent to Anthropic through Claude Code.'] });
+    // Test connection cannot run without a key or for a profile that is gone; nothing is sent.
+    expect(await call('ai.profiles.test', { id })).toEqual({ ok: false, errors: ['Enter the API key of "Gemini" first.'] });
+    expect(await call('ai.profiles.test', { id: 'p0000ffff' })).toEqual({ ok: false, errors: ['This AI profile no longer exists.'] });
+    expect(e.replay.calls).toEqual([]);
   });
 
   it('a damaged settings file: listed as damaged, AI off, changes refused, Reset recreates Claude Code inactive and deletes the AI keys', async () => {

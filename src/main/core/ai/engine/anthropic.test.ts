@@ -144,6 +144,39 @@ describe('AnthropicAdapter: errors', () => {
   });
 });
 
+describe('AnthropicAdapter: model lookup (Test connection, UA-11)', () => {
+  const signal = new AbortController().signal;
+
+  it('GETs /v1/models/<id> with the key and version headers only; reads the id and both limits', async () => {
+    const { adapter, replay } = setup(['models-get', 'models-alias']);
+    expect(await adapter.modelInfo('claude-test', signal)).toEqual({ id: 'claude-test', maxInputTokens: 1_000_000, maxOutputTokens: 16_000 });
+    const call = replay.calls[0]!;
+    expect([call.method, call.url, call.body]).toEqual(['GET', 'https://api.anthropic.com/v1/models/claude-test', null]);
+    expect(call.headers).toMatchObject({ 'x-api-key': KEY, 'anthropic-version': ANTHROPIC_VERSION });
+    expect(call.headers['anthropic-beta']).toBeUndefined();
+    // An alias answers with its dated id; a limit the answer does not give is null.
+    expect(await adapter.modelInfo('claude-test', signal)).toEqual({ id: 'claude-test-20261101', maxInputTokens: 150_000, maxOutputTokens: null });
+  });
+
+  it('keeps only positive whole limits and a short id', async () => {
+    const odd = parseRecording({ ...fixture('models-get'), response: { status: 200, headers: { 'content-type': 'application/json' }, body: { id: 'x'.repeat(201), max_input_tokens: 1.5, max_tokens: -1 } } });
+    const replay = createReplayFetch([odd]);
+    const adapter = new AnthropicAdapter({ http: new HttpClient({ fetch: replay.fetch, userAgent: 'ua' }), preset: 'anthropic', baseUrl: ANTHROPIC_PRESET.baseUrl, key: KEY, reasoningEffort: null });
+    expect(await adapter.modelInfo('claude-test', signal)).toEqual({ id: 'claude-test', maxInputTokens: null, maxOutputTokens: null });
+  });
+
+  it('maps 404 to the model text and 401 to the key text without retries; refuses a model id that is not one path segment', async () => {
+    const { adapter, replay, sleeps } = setup(['models-404', 'models-401']);
+    expect(((await errorOf(adapter.modelInfo('claude-test', signal))) as Error).message).toBe(ANTHROPIC_MODEL_TEXT);
+    const auth = await errorOf(adapter.modelInfo('claude-test', signal));
+    expect([auth instanceof AuthError, (auth as Error).message]).toEqual([true, AUTH_TEXT_401]);
+    expect(sleeps).toEqual([]);
+    const bad = await errorOf(adapter.modelInfo('../messages', signal));
+    expect([bad instanceof RequestError, (bad as Error).message]).toEqual([true, 'The model id may only contain letters, digits, dots, hyphens and underscores.']);
+    expect(replay.calls).toHaveLength(2);
+  });
+});
+
 describe('AnthropicAdapter: requests', () => {
   it('builds the request: tools with input_schema, automatic caching, fallback; never sampling, tool_choice, thinking or stream', () => {
     const { body } = setup([]).adapter.buildBody(req());

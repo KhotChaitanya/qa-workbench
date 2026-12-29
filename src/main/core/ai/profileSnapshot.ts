@@ -7,7 +7,7 @@
 // - The snapshot holds no key: an API job decrypts it from the snapshot's origin-bound reference just
 //   before each request, after re-checking that the profile still matches (UA-08b, §3.11).
 import { SIGN_IN_MESSAGE } from './aiOutcome';
-import { isApi, keyRef, profilePreset, type ApiKind, type AuthHeader, type Effort } from './aiProfiles';
+import { isApi, keyRef, profilePreset, type ApiKind, type ApiProfile, type AuthHeader, type Effort } from './aiProfiles';
 import { NO_PROFILE_TEXT, type AiCheck } from './aiStatus';
 
 export interface ClaudeCodeSnapshot {
@@ -61,8 +61,13 @@ export function takeSnapshot(c: AiCheck): SnapshotResult {
     return { ok: true, snapshot: Object.freeze(snapshot) };
   }
   if (!c.status.ready) return { ok: false, message: c.status.blockers[0] ?? NOT_READY_TEXT };
+  return { ok: true, snapshot: snapshotOf(p) };
+}
+
+/** The frozen snapshot of a stored API profile, with no key in it (jobs; Test connection, UA-11). */
+export function snapshotOf(p: ApiProfile): ApiSnapshot {
   const url = new URL(p.baseUrl);
-  const snapshot: ApiSnapshot = {
+  return Object.freeze({
     kind: p.kind,
     profileId: p.id,
     name: p.name,
@@ -80,6 +85,5 @@ export function takeSnapshot(c: AiCheck): SnapshotResult {
     maxOutputTokens: p.maxOutputTokens,
     requestTimeoutS: p.requestTimeoutS,
     dailyTokenCap: p.dailyTokenCap ?? null,
-  };
-  return { ok: true, snapshot: Object.freeze(snapshot) };
+  });
 }

@@ -33,6 +33,7 @@ import { AiStatus } from './core/ai/aiStatus';
 import { AiUsageLedger } from './core/ai/aiUsage';
 import { AiAnswers } from './core/ai/aiAnswers';
 import { createEngineDeps } from './core/ai/engineWiring';
+import { ConnectionTest } from './core/ai/connectionTest';
 import { JiraSettings } from './core/jira/jiraSettings';
 import { AccountRegistry } from './core/accounts/accountRegistry';
 import { JobWorkspaces } from './core/ai/jobWorkspace';
@@ -257,14 +258,18 @@ if (!app.requestSingleInstanceLock()) {
     // API profiles run on the agent engine (UA-08b, design §3.2): provider requests go through an in-memory
     // session of their own, so the OS proxy and certificates apply and no provider cookie is kept anywhere.
     const aiSession = session.fromPartition('qawb-ai');
+    const aiFetch = (url: string, init: RequestInit): Promise<Response> => aiSession.fetch(url, init);
+    const aiUserAgent = `QA-Workbench/${app.getVersion()}`;
     const aiEngine = createEngineDeps({
       profiles: aiProfiles,
       secrets,
       usage: aiUsage,
       answers: new AiAnswers(userStore, aiQueue),
-      fetch: (url, init) => aiSession.fetch(url, init),
-      userAgent: `QA-Workbench/${app.getVersion()}`,
+      fetch: aiFetch,
+      userAgent: aiUserAgent,
     });
+    // Test connection (UA-11): the same session and user agent as AI jobs.
+    const aiTest = new ConnectionTest({ profiles: aiProfiles, secrets, usage: aiUsage, claude: claudeStatus, fetch: aiFetch, userAgent: aiUserAgent });
     // Settings (F1-06b): workbench.yaml form; Jira site/email in userData/jira.json, token in SecretStore.
     const workbenchSettings = new WorkbenchSettings(currentStore);
     const jiraSettings = new JiraSettings(userStore, secrets);
@@ -348,7 +353,7 @@ if (!app.requestSingleInstanceLock()) {
       testCases,
       caseImport: new CaseImport(currentStore, sheets, testCases),
       source: sourceSync,
-      ai: { profiles: aiProfiles, status: aiStatus, claudeCode: claudeStatus },
+      ai: { profiles: aiProfiles, status: aiStatus, claudeCode: claudeStatus, test: aiTest },
       workbench: workbenchSettings,
       jira: jiraSettings,
       accounts,

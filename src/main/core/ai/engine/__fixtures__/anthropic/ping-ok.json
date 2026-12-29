@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "label": "anthropic ping-ok (hand-written for Test connection, UA-11; shape as the adapter's other fixtures; no live call; replace with a recording when one exists)",
+  "recordedAt": "2026-12-29T00:00:00.000Z",
+  "model": "claude-test",
+  "request": {
+    "method": "POST",
+    "url": "https://api.anthropic.com/v1/messages",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "model": "claude-test",
+      "max_tokens": 16000,
+      "system": "Reply by calling the tool.",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Call ping with value 'ok'."
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "id": "msg_ping",
+      "type": "message",
+      "role": "assistant",
+      "model": "claude-test",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "toolu_ping1",
+          "name": "ping",
+          "input": {
+            "value": "ok"
+          }
+        }
+      ],
+      "stop_reason": "tool_use",
+      "stop_sequence": null,
+      "usage": {
+        "input_tokens": 70,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 25
+      }
+    }
+  }
+}

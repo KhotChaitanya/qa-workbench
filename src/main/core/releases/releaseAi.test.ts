@@ -15,7 +15,7 @@ import { claudeCheck } from '../ai/__fixtures__/aiCheck';
 import { JobWorkspaces } from '../ai/jobWorkspace';
 import { Proposals, type OutFile } from '../ai/proposals';
 import { AiAnswers } from '../ai/aiAnswers';
-import { AiProfiles, SerialQueue } from '../ai/aiProfiles';
+import { AiProfiles, keyFingerprint, SerialQueue } from '../ai/aiProfiles';
 import { AiStatus } from '../ai/aiStatus';
 import { AiUsageLedger } from '../ai/aiUsage';
 import { createEngineDeps } from '../ai/engineWiring';
@@ -547,7 +547,7 @@ describe('release jobs on an API profile: real engine wiring, hand-written Gemin
     for (const r of [
       await profiles.setKey(profileId, KEY),
       await profiles.acceptPrivacy(profileId, origin),
-      await profiles.recordTest(profileId, { ok: true, message: 'ok', origin, model: 'gemini-test' }),
+      await profiles.recordTest(profileId, { ok: true, message: 'ok', target: { origin, model: 'gemini-test', keyFingerprint: keyFingerprint(KEY) } }),
       await profiles.activate(profileId),
     ]) if (!r.ok) throw new Error(JSON.stringify(r));
     const aiStatus = new AiStatus(profiles, secrets, { status: async () => Promise.reject(new Error('Claude Code is not used here')) }, usage);

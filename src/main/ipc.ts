@@ -11,7 +11,8 @@ import { SourceError, type SourceSync } from './core/source/sourceSync';
 import type { ClaudeStatus } from './core/ai/claudeStatus';
 import type { AiProfiles } from './core/ai/aiProfiles';
 import type { AiStatus } from './core/ai/aiStatus';
-import { changeDto, claudeCodeDto, profilesDto, statusDto } from './aiIpc';
+import type { ConnectionTest } from './core/ai/connectionTest';
+import { changeDto, claudeCodeDto, profilesDto, statusDto, testDto } from './aiIpc';
 import type { AccountRegistry } from './core/accounts/accountRegistry';
 import type { JiraSettings } from './core/jira/jiraSettings';
 import type { WorkbenchSettings } from './core/settings/workbenchSettings';
@@ -84,6 +85,8 @@ export interface Services {
     profiles: Pick<AiProfiles, 'list' | 'save' | 'setKey' | 'clearKey' | 'remove' | 'activate' | 'acceptPrivacy' | 'reset'>;
     status: Pick<AiStatus, 'status'>;
     claudeCode: Pick<ClaudeStatus, 'status' | 'setBinary' | 'setPersonalAccepted'>;
+    /** Test connection (UA-11): sends through the same session as AI jobs; the key never leaves main. */
+    test: Pick<ConnectionTest, 'run'>;
   };
   /** Free space on the data folder's disk (C-13). */
   diskStatus: () => Promise<DiskStatus>;
@@ -355,6 +358,7 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
   handle('ai.profiles.activate', devOrigin, async (req) => changeDto(await services.ai.profiles.activate(req.id)));
   handle('ai.profiles.acceptPrivacy', devOrigin, async (req) => changeDto(await services.ai.profiles.acceptPrivacy(req.id, req.origin)));
   handle('ai.profiles.reset', devOrigin, async () => profilesDto(await services.ai.profiles.reset()));
+  handle('ai.profiles.test', devOrigin, async (req) => testDto(await services.ai.test.run(req.id)));
   handle('disk.status', devOrigin, () => services.diskStatus());
   // Projects (F1-01a): app.yaml is validated in ProjectService; the renderer never names a path.
   handle('project.list', devOrigin, () => services.projects.list());

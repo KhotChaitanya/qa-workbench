@@ -10,13 +10,14 @@
 //   adapter never holds it between requests.
 // - After every response its usage goes into the ledger; a quota answer is recorded as the profile's
 //   last quota event (AI status). The daily cap is checked before every request (engine beforeRequest).
-// - A refused key marks the profile's connection test failed, for the snapshot's origin and model only.
+// - A refused key marks the profile's connection test failed, for the snapshot's origin and model and the
+//   key the job sent (UA-11): a key replaced while the job ran is not marked.
 // - Turns answered by a provider fallback model are kept per proposal (ai-answers.json).
 import type { JobContext } from '../jobs/jobRunner';
 import type { SecretStore } from '../secrets/secretStore';
 import type { AiAnswers } from './aiAnswers';
 import type { EngineDeps } from './aiJob';
-import { isApi, originOf, type AiProfiles } from './aiProfiles';
+import { isApi, keyFingerprint, originOf, type AiProfiles } from './aiProfiles';
 import type { AiUsageLedger } from './aiUsage';
 import { AnthropicAdapter, type AnthropicConfig } from './engine/anthropic';
 import { GeminiAdapter, type GeminiConfig } from './engine/gemini';
@@ -128,12 +129,15 @@ class GuardedAdapter implements ProviderAdapter {
     private readonly ctx: JobContext<unknown>,
     private readonly snap: ApiSnapshot,
     private readonly inner: { adapter: ProviderAdapter; setKey: (key: string | null) => void },
+    /** Fingerprint of the key each job's latest request sent, by snapshot (one per job). */
+    private readonly sent: WeakMap<ApiSnapshot, string | null>,
   ) {}
 
   async complete(req: CompleteRequest): Promise<CompleteResult> {
     const key = await checkedKey(this.o, this.snap);
     if (key !== null) this.ctx.mask(key);
     req.signal.throwIfAborted();
+    this.sent.set(this.snap, key === null ? null : keyFingerprint(key));
     this.inner.setKey(key);
     try {
       const r = await this.inner.adapter.complete(req);
@@ -150,14 +154,17 @@ class GuardedAdapter implements ProviderAdapter {
 
 export function createEngineDeps(o: EngineWiringOptions): EngineDeps {
   const now = (): Date => o.now?.() ?? new Date();
+  const sent = new WeakMap<ApiSnapshot, string | null>();
   return {
     adapter: async (ctx, snap) => {
       const http = new HttpClient({ fetch: o.fetch, userAgent: o.userAgent, log: (e) => ctx.log(`[ai] ${httpLogLine(e)}`), ...o.http });
-      return new GuardedAdapter(o, ctx, snap, (o.adapterFactory ?? makeAdapter)(snap, http));
+      return new GuardedAdapter(o, ctx, snap, (o.adapterFactory ?? makeAdapter)(snap, http), sent);
     },
     keyRefused: async (snap, message) => {
-      // Refused (no change) when the profile's origin or model changed meanwhile: its test is stale anyway.
-      await o.profiles.recordTest(snap.profileId, { ok: false, message, origin: snap.origin, model: snap.model });
+      const keySent = sent.get(snap);
+      if (keySent === undefined) return; // no request of this job was sent
+      // Refused (no change) when the profile's origin, model or key changed meanwhile: its test is stale anyway.
+      await o.profiles.recordTest(snap.profileId, { ok: false, message, target: { origin: snap.origin, model: snap.model, keyFingerprint: keySent } });
     },
     dailyCap: async (snap) => {
       if (snap.dailyTokenCap === null) return null;

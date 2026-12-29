@@ -18,6 +18,7 @@ import {
   type AssistantMsg,
   type CompleteRequest,
   type CompleteResult,
+  type ModelInfo,
   type Msg,
   type ProviderAdapter,
   type ProviderError,
@@ -280,6 +281,30 @@ export class AnthropicAdapter implements ProviderAdapter {
         this.stripFloor = stripNeutral;
       }
     }
+  }
+
+  /**
+   * `GET /v1/models/<id>` (accepts an alias): the model's id and its `max_input_tokens` / `max_tokens`,
+   * both nullable (S-U5 d). Used by Test connection; no beta header (the fallback is a Messages feature).
+   */
+  async modelInfo(model: string, signal: AbortSignal): Promise<ModelInfo> {
+    const res = await this.cfg.http.request(
+      {
+        method: 'GET',
+        url: `${this.base}/v1/models/${checkPathModelId(model)}`,
+        headers: { 'x-api-key': this.cfg.key, 'anthropic-version': ANTHROPIC_VERSION },
+        secret: this.cfg.key,
+        model,
+        signal,
+        classify: classifyAnthropicError,
+        ...(this.cfg.timeoutMs ? { timeoutMs: this.cfg.timeoutMs } : {}),
+      },
+      this.budget,
+    );
+    const j = isObject(res.json) ? res.json : {};
+    const limit = (v: unknown): number | null => (typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : null);
+    const id = typeof j.id === 'string' && j.id.length > 0 && j.id.length <= 200 ? j.id : model;
+    return { id, maxInputTokens: limit(j.max_input_tokens), maxOutputTokens: limit(j.max_tokens) };
   }
 
   parse(json: unknown, requestedModel: string, requestChars: number): CompleteResult {

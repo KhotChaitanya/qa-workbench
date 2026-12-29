@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "label": "gemini ping-ok (hand-written for Test connection, UA-11; shape as the adapter's other fixtures; no live call; replace with a recording when one exists)",
+  "recordedAt": "2026-12-29T00:00:00.000Z",
+  "model": "gemini-test",
+  "request": {
+    "method": "POST",
+    "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-test:generateContent",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "systemInstruction": {
+        "parts": [
+          {
+            "text": "Reply by calling the tool."
+          }
+        ]
+      },
+      "contents": [
+        {
+          "role": "user",
+          "parts": [
+            {
+              "text": "Call ping with value 'ok'."
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "candidates": [
+        {
+          "content": {
+            "role": "model",
+            "parts": [
+              {
+                "functionCall": {
+                  "id": "fc-ping",
+                  "name": "ping",
+                  "args": {
+                    "value": " ok "
+                  }
+                },
+                "thoughtSignature": "CiQBpingsig-opaque=="
+              }
+            ]
+          },
+          "finishReason": "STOP",
+          "index": 0
+        }
+      ],
+      "modelVersion": "gemini-test-001",
+      "responseId": "r-ping",
+      "usageMetadata": {
+        "promptTokenCount": 40,
+        "candidatesTokenCount": 8,
+        "thoughtsTokenCount": 30,
+        "totalTokenCount": 78
+      }
+    }
+  }
+}

@@ -8,10 +8,11 @@ import type { JobContext } from '../jobs/jobRunner';
 import { SchemaVersionGate } from '../schemaVersionGate';
 import { SecretStore, type SecretCrypto } from '../secrets/secretStore';
 import { AiAnswers } from './aiAnswers';
-import { AI_PROFILES_FILE, AiProfiles, SerialQueue, type SaveInput } from './aiProfiles';
+import { AI_PROFILES_FILE, AiProfiles, keyFingerprint, SerialQueue, type SaveInput } from './aiProfiles';
 import { AiStatus } from './aiStatus';
 import { AiUsageLedger } from './aiUsage';
 import type { EngineStats } from './engine/agentEngine';
+import { GEMINI_AUTH_TEXT } from './engine/gemini';
 import { HttpClient, type HttpLogEntry } from './engine/http';
 import { createReplayFetch, parseRecording, type Recording } from './engine/recording';
 import { AuthError, QuotaError, RequestError, type CompleteRequest } from './engine/types';
@@ -77,7 +78,7 @@ async function ready(input: SaveInput, key: string | null = KEY): Promise<ApiSna
   const id = v.profile.id;
   if (key) await must(profiles.setKey(id, key));
   await must(profiles.acceptPrivacy(id, v.origin!));
-  await must(profiles.recordTest(id, { ok: true, message: 'ok', origin: v.origin!, model: (input as { model: string }).model }));
+  await must(profiles.recordTest(id, { ok: true, message: 'ok', target: { origin: v.origin!, model: (input as { model: string }).model, keyFingerprint: key ? keyFingerprint(key) : null } }));
   await must(profiles.activate(id));
   const snap = takeSnapshot(await aiStatus.check());
   if (!snap.ok || snap.snapshot.kind === 'claude-code') throw new Error(JSON.stringify(snap));
@@ -273,21 +274,38 @@ describe('engine wiring: one adapter per job from the snapshot (UA-08b, design ย
     expect(await deps.dailyCap(snap.snapshot)).toBe('Daily AI token cap of "Gemini" reached (10000 of 10000 tokens today).');
   });
 
-  it("a refused key marks the profile's test failed, only for the snapshot's origin and model", async () => {
-    const snap = await ready(GEMINI);
-    const { deps } = wiring([]);
-    await deps.keyRefused(snap, 'Google rejected the API key (invalid or expired). Check the key in Settings.');
+  const lastTestOf = async (id: string) => {
     const read = await profiles.read();
     if (!read.ok) throw new Error(read.problem);
-    expect(read.file.profiles.find((p) => p.id === snap.profileId)!.lastTest).toEqual({
-      at: T0.toISOString(), ok: false, message: 'Google rejected the API key (invalid or expired). Check the key in Settings.', origin: snap.origin, model: 'gemini-test',
-    });
+    return read.file.profiles.find((p) => p.id === id)!.lastTest;
+  };
+
+  it("a refused key marks the profile's test failed, only for the snapshot's origin and model and after a request was sent", async () => {
+    const snap = await ready(GEMINI);
+    const { deps } = wiring([fixture('gemini', '400-api-key-invalid')]);
+    // No request of the job was sent: nothing to mark.
+    await deps.keyRefused(snap, 'refused before sending');
+    expect(await lastTestOf(snap.profileId)).toMatchObject({ ok: true, message: 'ok' });
+    const j = job();
+    const adapter = await deps.adapter(j.ctx, snap);
+    expect(await adapter.complete(request(snap, j.ac.signal)).catch((e: unknown) => e)).toBeInstanceOf(AuthError);
+    await deps.keyRefused(snap, GEMINI_AUTH_TEXT);
+    expect(await lastTestOf(snap.profileId)).toEqual({ at: T0.toISOString(), ok: false, message: GEMINI_AUTH_TEXT, origin: snap.origin, model: 'gemini-test' });
     // The profile moved on to another model meanwhile: its (new) state is not marked by the old job.
     await must(profiles.save({ ...GEMINI, id: snap.profileId, model: 'gemini-other' }));
     await deps.keyRefused(snap, 'refused');
-    const again = await profiles.read();
-    if (!again.ok) throw new Error(again.problem);
-    expect(again.file.profiles.find((p) => p.id === snap.profileId)!.lastTest?.message).not.toBe('refused');
+    expect((await lastTestOf(snap.profileId))?.message).not.toBe('refused');
+  });
+
+  it('a key replaced after the refused request is not marked by the old job (UA-11: the result is bound to the key sent)', async () => {
+    const snap = await ready(GEMINI);
+    const { deps } = wiring([fixture('gemini', '400-api-key-invalid')]);
+    const j = job();
+    const adapter = await deps.adapter(j.ctx, snap);
+    expect(await adapter.complete(request(snap, j.ac.signal)).catch((e: unknown) => e)).toBeInstanceOf(AuthError);
+    await must(profiles.setKey(snap.profileId, KEY2));
+    await deps.keyRefused(snap, GEMINI_AUTH_TEXT);
+    expect(await lastTestOf(snap.profileId)).toBeUndefined();
   });
 
   it('turns answered by a fallback model are kept per proposal (ยง3.4d)', async () => {

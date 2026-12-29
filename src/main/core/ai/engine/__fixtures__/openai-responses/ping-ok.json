@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "label": "openai-responses ping-ok (hand-written for Test connection, UA-11; shape as the adapter's other fixtures; no live call; replace with a recording when one exists)",
+  "recordedAt": "2026-12-29T00:00:00.000Z",
+  "model": "gpt-test",
+  "request": {
+    "method": "POST",
+    "url": "https://api.openai.com/v1/responses",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "model": "gpt-test",
+      "instructions": "Reply by calling the tool.",
+      "input": [
+        {
+          "type": "message",
+          "role": "user",
+          "content": "Call ping with value 'ok'."
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "id": "resp_ping",
+      "object": "response",
+      "status": "completed",
+      "model": "gpt-test-2026-12-01",
+      "output": [
+        {
+          "type": "reasoning",
+          "id": "rs_ping",
+          "summary": [],
+          "encrypted_content": "gAAAAopaque=="
+        },
+        {
+          "type": "function_call",
+          "id": "fc_ping",
+          "call_id": "call_ping1",
+          "name": "ping",
+          "arguments": "{\"value\":\"OK\"}",
+          "status": "completed"
+        }
+      ],
+      "usage": {
+        "input_tokens": 58,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens": 40,
+        "output_tokens_details": {
+          "reasoning_tokens": 24
+        },
+        "total_tokens": 98
+      }
+    }
+  }
+}

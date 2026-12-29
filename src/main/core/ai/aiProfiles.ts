@@ -5,9 +5,10 @@
 //   (G3 B4): a key stored for another address is simply not found, so it can never be sent to a new one.
 // - Every write (file and secrets) runs on one serial queue (G3 B4), shared with the usage ledger.
 // - No method returns a key. Nothing here sends a request; Test connection (UA-11) records its result
-//   through `recordTest`. Callers scrub a message before recording it; as a second layer (UA-10) the
-//   stored texts (last test, qualification) are scrubbed of the profile's key when recorded, when the key
-//   is replaced or cleared (with the old key, before it goes), and when shown.
+//   through `recordTest`, bound to the origin, model and key it ran against. Callers scrub a message
+//   before recording it; as a second layer (UA-10) the stored texts (last test, qualification) are
+//   scrubbed of the profile's key when recorded, when the key is replaced or cleared (with the old key,
+//   before it goes), and when shown.
 import { createHash, randomBytes } from 'node:crypto';
 import { checkBaseUrl, checkPathModelId, scrubSecret } from './engine/http';
 import { ANTHROPIC_PRESET } from './engine/anthropic';
@@ -237,6 +238,25 @@ export function isLoopback(origin: string): boolean {
 /** SecretStore reference of a profile's key, bound to its origin (G3 B4). */
 export function keyRef(profileId: string, origin: string): string {
   return `ai:${profileId}:${createHash('sha256').update(origin).digest('hex').slice(0, 8)}`;
+}
+
+/**
+ * Names the exact key a test or job request used, so its result is recorded only while that key is
+ * still the stored one (UA-11). Compared in memory only: never stored, logged or sent.
+ */
+export function keyFingerprint(key: string): string {
+  return createHash('sha256').update(key).digest('hex');
+}
+
+export const TEST_STALE_TEXT = 'The profile changed while it was being tested. Test it again.';
+export const KEY_CHANGED_TEXT = 'The API key changed while the profile was being tested. Test it again.';
+
+/** What a connection test (or a job whose key was refused) ran against: recorded only for exactly this. */
+export interface TestTarget {
+  origin: string;
+  model: string;
+  /** `keyFingerprint` of the key sent; null when the profile sends none. */
+  keyFingerprint: string | null;
 }
 
 /** A key must be one line without spaces or control characters, at most 4 KB (G3 M3). */
@@ -513,25 +533,37 @@ export class AiProfiles {
   /**
    * Records a connection test result (UA-11) or a key the provider refused during a job (UA-08a, §3.7);
    * the message is already scrubbed by the caller. For an API profile only when the result is for the
-   * profile's current origin and model: a test or job that ran against an older address or model never
-   * marks the changed profile.
+   * profile's current origin and model and the key it sent is still the stored one (`target`, UA-11): a
+   * test or job that ran against an older address, model or key never marks the changed profile.
+   * `maxOutputCap` (Anthropic Test connection, §3.4d): the model's own output limit; a larger output
+   * setting of the profile is lowered to it in the same write.
    */
-  recordTest(id: string, result: { ok: boolean; message: string; origin?: string; model?: string }): Promise<Change> {
+  recordTest(id: string, result: { ok: boolean; message: string; target?: TestTarget; maxOutputCap?: number }): Promise<Change> {
     return this.change(async (f) => {
       const p = f.profiles.find((x) => x.id === id);
       if (!p) return ['This AI profile no longer exists.'];
-      if (isApi(p) && (result.origin !== new URL(p.baseUrl).origin || result.model !== p.model)) return ['The profile changed while it was being tested. Test it again.'];
       let message = result.message;
-      if (isApi(p) && p.authHeader !== 'none') {
-        const k = await this.secrets.get(keyRef(p.id, new URL(p.baseUrl).origin));
-        if (k.state === 'ok') message = scrubSecret(message, k.value);
+      const t = result.target;
+      if (isApi(p)) {
+        const origin = new URL(p.baseUrl).origin;
+        if (!t || t.origin !== origin || t.model !== p.model) return [TEST_STALE_TEXT];
+        let stored: string | null = null;
+        if (p.authHeader !== 'none') {
+          const k = await this.secrets.get(keyRef(p.id, origin));
+          if (k.state === 'ok') stored = k.value;
+        }
+        // undefined: a key is needed but none is readable, so no result can be for it.
+        const current = p.authHeader === 'none' ? null : stored === null ? undefined : keyFingerprint(stored);
+        if (t.keyFingerprint !== current) return [KEY_CHANGED_TEXT];
+        message = scrubSecret(message, stored);
+        const cap = result.maxOutputCap;
+        if (cap !== undefined && Number.isInteger(cap) && cap >= 256 && cap < p.maxOutputTokens) p.maxOutputTokens = cap;
       }
       p.lastTest = {
         at: this.now(),
         ok: result.ok,
         message: message.slice(0, 500),
-        ...(isApi(p) && result.origin ? { origin: result.origin } : {}),
-        ...(isApi(p) && result.model ? { model: result.model } : {}),
+        ...(isApi(p) && t ? { origin: t.origin, model: t.model } : {}),
       };
       return [];
     });

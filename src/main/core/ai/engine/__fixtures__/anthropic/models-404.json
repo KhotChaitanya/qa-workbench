@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "label": "anthropic models-404 (hand-written for Test connection, UA-11; shape as the adapter's other fixtures; no live call; replace with a recording when one exists)",
+  "recordedAt": "2026-12-29T00:00:00.000Z",
+  "model": "claude-test",
+  "request": {
+    "method": "GET",
+    "url": "https://api.anthropic.com/v1/models/claude-test",
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "content-type": "application/json",
+      "request-id": "req_models01"
+    },
+    "body": {
+      "type": "error",
+      "error": {
+        "type": "not_found_error",
+        "message": "model: claude-test"
+      },
+      "request_id": "req_models404"
+    }
+  }
+}

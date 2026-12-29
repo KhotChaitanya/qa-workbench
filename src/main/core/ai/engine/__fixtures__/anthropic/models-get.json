@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "label": "anthropic models-get (hand-written for Test connection, UA-11; shape as the adapter's other fixtures; no live call; replace with a recording when one exists)",
+  "recordedAt": "2026-12-29T00:00:00.000Z",
+  "model": "claude-test",
+  "request": {
+    "method": "GET",
+    "url": "https://api.anthropic.com/v1/models/claude-test",
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "request-id": "req_models01"
+    },
+    "body": {
+      "type": "model",
+      "id": "claude-test",
+      "display_name": "Claude Test",
+      "created_at": "2026-11-01T00:00:00Z",
+      "max_input_tokens": 1000000,
+      "max_tokens": 16000
+    }
+  }
+}
