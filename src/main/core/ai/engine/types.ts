@@ -125,27 +125,40 @@ export class AuthError extends ProviderError {
   }
 }
 
-/** Rate limit (retryable) or billing / spend cap (not retryable). */
+/**
+ * Rate limit (retryable) or billing / spend cap (not retryable). `resetsAt`
+ * (epoch ms) is set when the job is parked because the provider asked to
+ * wait longer than the retry cap allows (§3.2).
+ */
 export class QuotaError extends ProviderError {
   readonly kind = 'quota';
   readonly retryAfterMs: number | null;
   readonly retryable: boolean;
-  constructor(message: string, opts: { retryAfterMs: number | null; retryable: boolean }) {
+  readonly resetsAt: number | null;
+  constructor(message: string, opts: { retryAfterMs: number | null; retryable: boolean; resetsAt?: number | null }) {
     super(message);
     this.name = 'QuotaError';
     this.retryAfterMs = opts.retryAfterMs;
     this.retryable = opts.retryable;
+    this.resetsAt = opts.resetsAt ?? null;
   }
 }
 
-/** Server error, overload, timeout or network failure; retried by the HttpClient policy. */
+/**
+ * Server error, overload, timeout or network failure; retried by the
+ * HttpClient policy. `cause` tells the policy how often it may retry:
+ * a timed-out request (possibly processed and billed) and an unreadable
+ * answer are retried once only.
+ */
 export class TransientError extends ProviderError {
   readonly kind = 'transient';
   readonly retryAfterMs: number | null;
-  constructor(message: string, retryAfterMs: number | null = null) {
+  readonly reason: 'server' | 'timeout' | 'network' | 'unreadable';
+  constructor(message: string, retryAfterMs: number | null = null, reason: 'server' | 'timeout' | 'network' | 'unreadable' = 'server') {
     super(message);
     this.name = 'TransientError';
     this.retryAfterMs = retryAfterMs;
+    this.reason = reason;
   }
 }
 
