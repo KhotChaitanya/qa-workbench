@@ -36,6 +36,8 @@ export interface ToolOutcome {
   isError: boolean;
   /** Set by finish() when the output was accepted. */
   finished?: boolean;
+  /** Set by the registry when the call itself was wrong (unknown tool, bad JSON, schema): counts as a strike. */
+  invalid?: boolean;
 }
 
 export interface FileTool {

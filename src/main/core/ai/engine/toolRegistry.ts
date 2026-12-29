@@ -38,12 +38,12 @@ export class ToolRegistry {
   async run(call: ToolCall, ctx: FileToolContext): Promise<ToolOutcome> {
     if (ctx.signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
     const entry = this.tools.get(call.name);
-    if (!entry) return { text: `There is no tool named "${call.name.slice(0, 64)}". Available: ${[...this.tools.keys()].join(', ')}.`, isError: true };
-    if (call.argsError !== undefined) return { text: `The call was not run: ${call.argsError}. Send the arguments as one JSON object.`, isError: true };
+    if (!entry) return { text: `There is no tool named "${call.name.slice(0, 64)}". Available: ${[...this.tools.keys()].join(', ')}.`, isError: true, invalid: true };
+    if (call.argsError !== undefined) return { text: `The call was not run: ${call.argsError}. Send the arguments as one JSON object.`, isError: true, invalid: true };
     const args = call.args ?? {};
     if (!entry.validate(args)) {
       const why = this.ajv.errorsText(entry.validate.errors, { dataVar: 'arguments' }).slice(0, MAX_ERROR_TEXT);
-      return { text: `The call was not run: ${why}.`, isError: true };
+      return { text: `The call was not run: ${why}.`, isError: true, invalid: true };
     }
     try {
       return await entry.tool.run(args as Record<string, unknown>, ctx);

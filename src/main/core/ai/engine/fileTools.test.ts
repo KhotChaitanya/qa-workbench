@@ -229,7 +229,8 @@ describe('ToolRegistry', () => {
   });
 
   it('refuses unknown tools, unparsed arguments and arguments outside the schema, without running anything', async () => {
-    expect((await call('delete_file', { path: 'out/x' })).text).toMatch(/no tool named "delete_file"/);
+    expect(await call('delete_file', { path: 'out/x' })).toMatchObject({ isError: true, invalid: true });
+    expect((await call('read_file', { path: 'inputs/missing.md' })).invalid).toBeUndefined();
     expect((await call('write_file', undefined, ctx(), 'arguments are not valid JSON')).text).toMatch(/^The call was not run: arguments are not valid JSON/);
     expect((await call('write_file', { path: 'out/x.txt', text: 'x', mode: 'force' })).text).toMatch(/must NOT have additional properties/);
     expect((await call('read_file', { path: 7 })).text).toMatch(/must be string/);
