@@ -1,6 +1,7 @@
 // IPC contract (design §3.7). Channel names live in channels.ts (no dependencies, so the sandboxed
 // preload can import them); payload schemas live here and are checked in the main process.
 import { z } from 'zod';
+import { AI_KINDS, API_KINDS, AUTH_HEADERS, EFFORTS, PROFILE_ID_PATTERN, TOKEN_FIELDS } from './aiKinds';
 import type { Channel } from './channels';
 
 const empty = z.object({}).strict();
@@ -26,7 +27,8 @@ const workbenchForm = z
 
 const jiraView = z.object({ siteUrl: z.string().nullable(), email: z.string().nullable(), token: z.enum(['ok', 'missing', 'unreadable']), tokenProblem: z.string().nullable() });
 
-const aiStatus = z.object({
+/** The Claude Code card (F1-06a, G3r M6): never account details, only the sign-in state. */
+const claudeCodeStatus = z.object({
   checkedAt: z.string(),
   binary: z.object({ path: z.string(), source: z.enum(['settings', 'install', 'ide', 'path']) }).nullable(),
   binaryProblem: z.string().nullable(),
@@ -41,6 +43,85 @@ const aiStatus = z.object({
   min: z.string(),
   maxTested: z.string(),
 });
+
+// AI profiles (Universal AI design §3.8). Responses never hold a key, only whether one is stored; the
+// main process builds every view field by field (src/main/aiIpc.ts).
+const aiProfileId = z.string().regex(new RegExp(PROFILE_ID_PATTERN));
+const aiKeyState = z.enum(['ok', 'missing', 'unreadable', 'not-needed']);
+const aiStatus = z.object({
+  checkedAt: z.string(),
+  ready: z.boolean(),
+  /** For Claude Code, model and host are null. */
+  profile: z.object({ id: z.string(), name: z.string(), kind: z.enum(AI_KINDS), model: z.string().nullable(), host: z.string().nullable() }).nullable(),
+  key: aiKeyState,
+  blockers: z.array(z.string()),
+  warnings: z.array(z.string()),
+  lastQuota: z.object({ at: z.string(), resetsAt: z.string().nullable() }).nullable(),
+});
+const aiLastTest = z.object({ at: z.string(), ok: z.boolean(), message: z.string(), origin: z.string().nullable(), model: z.string().nullable() });
+const aiQualification = z.object({ at: z.string(), model: z.string(), evalVersion: z.number().int(), passed: z.boolean(), summary: z.string() });
+const aiProfileView = z.union([
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    kind: z.literal('claude-code'),
+    active: z.boolean(),
+    dataSharingAcceptedAt: z.string().nullable(),
+    /** The acceptance was carried over from the use of Claude Code before AI profiles existed (§3.9). */
+    dataSharingCarriedOver: z.boolean(),
+    lastTest: aiLastTest.nullable(),
+    qualification: aiQualification.nullable(),
+  }),
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    kind: z.enum(API_KINDS),
+    active: z.boolean(),
+    preset: z.string(),
+    baseUrl: z.string(),
+    origin: z.string(),
+    model: z.string(),
+    authHeader: z.enum(AUTH_HEADERS),
+    tokenField: z.enum(TOKEN_FIELDS).nullable(),
+    contextTokens: z.number().int(),
+    maxOutputTokens: z.number().int(),
+    reasoningEffort: z.enum(EFFORTS).nullable(),
+    requestTimeoutS: z.number().int(),
+    dailyTokenCap: z.number().int().nullable(),
+    /** The data-sharing text was accepted for exactly this origin. */
+    privacyAccepted: z.boolean(),
+    key: aiKeyState,
+    keyProblem: z.string().nullable(),
+    lastTest: aiLastTest.nullable(),
+    qualification: aiQualification.nullable(),
+  }),
+]);
+const aiProfilesView = z.union([
+  z.object({ state: z.literal('ok'), active: z.string().nullable(), profiles: z.array(aiProfileView) }),
+  z.object({ state: z.literal('damaged'), problem: z.string() }),
+]);
+const aiChange = z.union([z.object({ ok: z.literal(true), view: aiProfilesView }), z.object({ ok: z.literal(false), errors: z.array(z.string()) })]);
+/** Profile fields only, strict: no key travels with them (keys: ai.profiles.setKey). Ranges and formats are checked in the main process. */
+const aiProfileSave = z.union([
+  z.object({ id: aiProfileId.optional(), kind: z.literal('claude-code'), name: z.string().max(300) }).strict(),
+  z
+    .object({
+      id: aiProfileId.optional(),
+      kind: z.enum(API_KINDS),
+      name: z.string().max(300),
+      preset: z.string().max(40),
+      baseUrl: z.string().max(500).optional(),
+      model: z.string().max(300),
+      authHeader: z.enum(AUTH_HEADERS).optional(),
+      tokenField: z.enum(TOKEN_FIELDS).optional(),
+      contextTokens: z.number().int().optional(),
+      maxOutputTokens: z.number().int().optional(),
+      reasoningEffort: z.enum(EFFORTS).nullable().optional(),
+      requestTimeoutS: z.number().int().optional(),
+      dailyTokenCap: z.number().int().nullable().optional(),
+    })
+    .strict(),
+]);
 const slug = z.string().regex(/^[a-z0-9-]{1,40}$/);
 const fileHash = z.string().regex(/^[a-f0-9]{64}$/).nullable();
 const accountAlias = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/);
@@ -492,15 +573,32 @@ export const ipcSchemas = {
       z.object({ ok: z.literal(false), conflict: z.boolean(), errors: z.array(z.string()) }),
     ]),
   },
-  /** AI status (F1-06a): Claude Code binary, version range, sign-in state (never account details), personal instructions (G-16). refresh re-runs the checks. */
+  /** Status of the active AI profile (Universal AI §2.1, §3.8, G3r M6): ready, blockers in fix order, warnings, key state (never the key), last quota. refresh re-runs the Claude Code checks. */
   'ai.status': { request: z.object({ refresh: z.boolean() }).strict(), response: aiStatus },
+  /** The Claude Code card (F1-06a): binary, version range, sign-in state (never account details), personal instructions (G-16). refresh re-runs the checks. */
+  'ai.claudeCode.status': { request: z.object({ refresh: z.boolean() }).strict(), response: claudeCodeStatus },
   /** auto=false: the main process shows the system file dialog to choose the claude program; auto=true: back to automatic detection. */
   'ai.chooseBinary': {
     request: z.object({ auto: z.boolean() }).strict(),
-    response: z.union([z.object({ ok: z.literal(true), status: aiStatus }), z.object({ ok: z.literal(false), cancelled: z.boolean(), error: z.string().nullable() })]),
+    response: z.union([z.object({ ok: z.literal(true), status: claudeCodeStatus }), z.object({ ok: z.literal(false), cancelled: z.boolean(), error: z.string().nullable() })]),
   },
   /** G-16: the user accepts (or withdraws) that ~/.claude/CLAUDE.md may apply to jobs where its exclusion is not verified. */
-  'ai.setPersonalInstructions': { request: z.object({ accepted: z.boolean() }).strict(), response: aiStatus },
+  'ai.setPersonalInstructions': { request: z.object({ accepted: z.boolean() }).strict(), response: claudeCodeStatus },
+  /** AI profiles (§3.8): settings, key state and data-sharing acceptance; never a key. */
+  'ai.profiles.list': { request: empty, response: aiProfilesView },
+  /** Adds (no id) or edits a profile. A changed origin deletes the old key and clears the acceptance and the last test (G3 B4). */
+  'ai.profiles.save': { request: aiProfileSave, response: aiChange },
+  /** Write-only (G3 M3): stored in SecretStore under the profile's current origin; at most 4096 characters after trimming (checked in main); the response holds only the key state. */
+  'ai.profiles.setKey': { request: z.object({ id: aiProfileId, key: z.string().max(8192) }).strict(), response: aiChange },
+  'ai.profiles.clearKey': { request: z.object({ id: aiProfileId }).strict(), response: aiChange },
+  /** The Claude Code profile cannot be removed. */
+  'ai.profiles.remove': { request: z.object({ id: aiProfileId }).strict(), response: aiChange },
+  /** Makes a profile active, or turns AI off (null); refused without the profile's data-sharing acceptance (§2.1, G3r B2). */
+  'ai.profiles.activate': { request: z.object({ id: aiProfileId.nullable() }).strict(), response: aiChange },
+  /** Records the data-sharing acceptance: for an API profile, origin must equal its current origin; Claude Code by id only (G3r M7). */
+  'ai.profiles.acceptPrivacy': { request: z.object({ id: aiProfileId, origin: z.string().max(300).optional() }).strict(), response: aiChange },
+  /** Reset AI settings (§3.8, G3 m9): deletes ai-profiles.json and every stored AI key; Claude Code comes back inactive and not accepted. The renderer asks for a confirmation first. */
+  'ai.profiles.reset': { request: empty, response: aiProfilesView },
   /** workbench.yaml as a Settings form (F1-06b, FR-17 AC3) and its hash. */
   'settings.get': { request: empty, response: z.object({ form: workbenchForm, hash: z.string().nullable() }) },
   /** Saves the form if workbench.yaml is unchanged since settings.get; the main process normalises and validates. */

@@ -1,14 +1,12 @@
 // AI provider profiles, the usage ledger and the fallback answers (Universal AI design §3.8, §3.10, §3.4d).
 // All three files live in userData and are never synced. "No value" is an absent optional field, as in
 // the other data files.
+import { AI_KINDS, API_KINDS, AUTH_HEADERS, EFFORTS, PROFILE_ID_PATTERN, TOKEN_FIELDS } from '../../../shared/aiKinds';
 import { isoDateTime, safeId, schemaVersion, shortText } from './common';
 
-export const AI_KINDS = ['claude-code', 'openai-chat', 'openai-responses', 'gemini', 'anthropic'] as const;
-export const API_KINDS = ['openai-chat', 'openai-responses', 'gemini', 'anthropic'] as const;
-export const AUTH_HEADERS = ['bearer', 'api-key', 'x-api-key', 'x-goog-api-key', 'none'] as const;
+// Kinds, key headers and the profile id pattern are shared with the IPC contract (src/shared/aiKinds.ts).
+export { AI_KINDS, API_KINDS, AUTH_HEADERS, PROFILE_ID_PATTERN };
 
-/** `p` + 8 lowercase hex characters; fits the SecretStore reference pattern (G3 m9). */
-export const PROFILE_ID_PATTERN = '^p[0-9a-f]{8}$';
 const profileId = { type: 'string', pattern: PROFILE_ID_PATTERN } as const;
 
 /** Model ids as providers write them: `gpt-x`, `openai/gpt-x` (OpenRouter), `llama3.3:70b` (Ollama), `models/gemini-x`. */
@@ -58,10 +56,10 @@ const aiProfile = {
     baseUrl: { type: 'string', minLength: 1, maxLength: 500 },
     model: modelId,
     authHeader: { enum: AUTH_HEADERS },
-    tokenField: { enum: ['max_completion_tokens', 'max_tokens'] },
+    tokenField: { enum: TOKEN_FIELDS },
     contextTokens: { type: 'integer', minimum: 16_384, maximum: 2_000_000 },
     maxOutputTokens: { type: 'integer', minimum: 256, maximum: 128_000 },
-    reasoningEffort: { enum: ['low', 'medium', 'high'] },
+    reasoningEffort: { enum: EFFORTS },
     requestTimeoutS: { type: 'integer', minimum: 30, maximum: 900 },
     dailyTokenCap: { type: 'integer', minimum: 10_000, maximum: 1_000_000_000 },
     /** The origin whose data-sharing text the QA accepted; cleared when the origin changes. */

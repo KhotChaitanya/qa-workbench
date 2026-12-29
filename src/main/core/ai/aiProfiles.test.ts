@@ -108,11 +108,16 @@ describe('AiProfiles: damaged file and Reset (§3.8, G3r m5, M7)', () => {
     const p = await added(profiles);
     await profiles.setKey(p.id, KEY);
     await secrets.set('jira:token', 'jira-secret');
-    for (const bad of ['{nope', JSON.stringify({ schemaVersion: 1, profiles: [{ id: 'p1', name: 'x', kind: 'gemini' }] })]) {
+    // Damage the QA can read: no meaningless root path for broken JSON; the field path for a schema error.
+    const cases: [string, RegExp][] = [
+      ['{nope', /are damaged \(not valid JSON: .*Reset AI settings/],
+      [JSON.stringify({ schemaVersion: 1, profiles: [{ id: 'p1', name: 'x', kind: 'gemini' }] }), /are damaged \(\/profiles\/0\S* .*Reset AI settings/],
+    ];
+    for (const [bad, text] of cases) {
       await fs.writeFile(path.join(userData, AI_PROFILES_FILE), bad);
       const v = await profiles.list();
       expect(v.state).toBe('damaged');
-      if (v.state === 'damaged') expect(v.problem).toMatch(/damaged .*Reset AI settings/);
+      if (v.state === 'damaged') expect(v.problem).toMatch(text);
       const r = await profiles.activate(null);
       expect(r.ok).toBe(false);
       expect(await fs.readFile(path.join(userData, AI_PROFILES_FILE), 'utf8')).toBe(bad);
@@ -266,6 +271,59 @@ describe('AiProfiles: keys (§3.8, G3 B4, M3)', () => {
     await Promise.all([profiles.save({ id: p.id, kind: 'openai-chat', name: 'C', preset: 'custom', baseUrl: 'https://b.example.com/v1', model: 'm' }), profiles.setKey(p.id, KEY)]);
     expect(await secrets.status(keyRef(p.id, 'https://b.example.com'))).toBe('ok');
     expect(await secrets.status(keyRef(p.id, 'https://a.example.com'))).toBe('missing');
+  });
+});
+
+describe('AiProfiles: stored texts never keep the key (UA-10, a second layer behind the callers, G3 M3)', () => {
+  const G = 'https://generativelanguage.googleapis.com';
+  const KEY2 = 'AIzaSecondKey9876543210zyxwvutsrqpo';
+  const rawFile = async () => fs.readFile(path.join(userData, AI_PROFILES_FILE), 'utf8');
+  const stored = async (id: string) => (JSON.parse(await rawFile()) as { profiles: ApiProfile[] }).profiles.find((x) => x.id === id)!;
+  /** Puts texts into the file as a writer that did not scrub would. */
+  async function plant(store: FileStore, id: string, text: string) {
+    const f = JSON.parse(await rawFile()) as { profiles: Record<string, unknown>[] };
+    const p = f.profiles.find((x) => x.id === id)!;
+    p.lastTest = { at: T0.toISOString(), ok: false, message: `test said ${text}`, origin: G, model: 'gemini-test' };
+    p.qualification = { at: T0.toISOString(), model: 'gemini-test', evalVersion: 1, passed: false, summary: `eval saw ${text}` };
+    await store.writeAtomic(AI_PROFILES_FILE, JSON.stringify(f));
+  }
+
+  it('a test message is scrubbed when recorded, before it is cut to 500 characters, so the file never holds it', async () => {
+    const { profiles } = env();
+    await profiles.ensure();
+    const p = await added(profiles);
+    await profiles.setKey(p.id, KEY);
+    await profiles.recordTest(p.id, { ok: false, message: `HTTP 400: key ${KEY} invalid; ends ${KEY.slice(-10)}`, origin: G, model: 'gemini-test' });
+    expect(ok(await profiles.list()).profiles[1]!.profile.lastTest!.message).toBe('HTTP 400: key *** invalid; ends ***');
+    await profiles.recordTest(p.id, { ok: false, message: `${'x'.repeat(495)}${KEY}`, origin: G, model: 'gemini-test' });
+    expect((await stored(p.id)).lastTest!.message).toBe(`${'x'.repeat(495)}***`);
+    expect(await rawFile()).not.toContain(KEY.slice(0, 5));
+  });
+
+  it('texts written by any other means are shown without the current key (the file is not rewritten)', async () => {
+    const { profiles, store } = env();
+    await profiles.ensure();
+    const p = await added(profiles);
+    await profiles.setKey(p.id, KEY);
+    await plant(store, p.id, KEY);
+    const v = ok(await profiles.list()).profiles[1]!.profile;
+    expect([v.lastTest?.message, v.qualification?.summary]).toEqual(['test said ***', 'eval saw ***']);
+    expect(await rawFile()).toContain(KEY);
+  });
+
+  it('replacing or clearing the key scrubs the stored texts of the old key before it goes', async () => {
+    const { profiles, store } = env();
+    await profiles.ensure();
+    const p = await added(profiles);
+    await profiles.setKey(p.id, KEY);
+    await plant(store, p.id, KEY);
+    expect((await profiles.setKey(p.id, KEY2)).ok).toBe(true);
+    expect(await rawFile()).not.toContain(KEY.slice(0, 12));
+    expect((await stored(p.id)).qualification!.summary).toBe('eval saw ***');
+    await plant(store, p.id, KEY2);
+    expect((await profiles.clearKey(p.id)).ok).toBe(true);
+    expect(await rawFile()).not.toContain(KEY2.slice(0, 12));
+    expect((await stored(p.id)).qualification!.summary).toBe('eval saw ***');
   });
 });
 

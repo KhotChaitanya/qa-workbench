@@ -5,9 +5,11 @@
 //   (G3 B4): a key stored for another address is simply not found, so it can never be sent to a new one.
 // - Every write (file and secrets) runs on one serial queue (G3 B4), shared with the usage ledger.
 // - No method returns a key. Nothing here sends a request; Test connection (UA-11) records its result
-//   through `recordTest`.
+//   through `recordTest`. Callers scrub a message before recording it; as a second layer (UA-10) the
+//   stored texts (last test, qualification) are scrubbed of the profile's key when recorded, when the key
+//   is replaced or cleared (with the old key, before it goes), and when shown.
 import { createHash, randomBytes } from 'node:crypto';
-import { checkBaseUrl, checkPathModelId } from './engine/http';
+import { checkBaseUrl, checkPathModelId, scrubSecret } from './engine/http';
 import { ANTHROPIC_PRESET } from './engine/anthropic';
 import { GEMINI_PRESET } from './engine/gemini';
 import { CHAT_PRESETS } from './engine/openaiChat';
@@ -22,6 +24,8 @@ export const AI_PROFILES_FILE = 'ai-profiles.json';
 const EARLIER_USE = ['ai.json', 'claude'] as const;
 export const CLAUDE_CODE_NAME = 'Claude Code';
 export const MAX_KEY_LENGTH = 4096;
+/** As the data-file schema allows (after normalisation, which may lengthen it). */
+const MAX_BASE_URL = 500;
 
 export type AiKind = (typeof AI_KINDS)[number];
 export type ApiKind = (typeof API_KINDS)[number];
@@ -259,6 +263,14 @@ export function fileProblem(f: AiProfilesFile): string | null {
   return null;
 }
 
+/** The profile with its stored messages scrubbed of this key (G3 M3; a second layer behind the callers). */
+function withoutKey(p: ApiProfile, key: string): ApiProfile {
+  const out: ApiProfile = { ...p };
+  if (p.lastTest) out.lastTest = { ...p.lastTest, message: scrubSecret(p.lastTest.message, key) };
+  if (p.qualification) out.qualification = { ...p.qualification, summary: scrubSecret(p.qualification.summary, key) };
+  return out;
+}
+
 /** Serial queue: one writer for profiles, keys and the usage ledger (G3 B4). */
 export class SerialQueue {
   private tail: Promise<unknown> = Promise.resolve();
@@ -352,6 +364,7 @@ export class AiProfiles {
       if (!preset) return [`Unknown provider preset "${input.preset}".`];
       const o = originOf(input.baseUrl ?? preset.baseUrl);
       if ('error' in o) errors.push(o.error);
+      else if (o.base.length > MAX_BASE_URL) errors.push(`The base URL must be at most ${MAX_BASE_URL} characters.`);
       const model = input.model.trim();
       if (!MODEL_ID_RE.test(model)) errors.push('Enter the model id as the provider writes it (letters, digits and . _ : / @ + -).');
       else if (input.kind === 'gemini' || input.kind === 'anthropic') {
@@ -424,7 +437,9 @@ export class AiProfiles {
       const problem = keyProblem(key);
       if (problem) return [problem];
       if (!(await this.secrets.isAvailable())) return ['Secure storage is not available on this computer, so the API key cannot be saved.'];
-      await this.secrets.set(keyRef(p.id, new URL(p.baseUrl).origin), key);
+      const ref = keyRef(p.id, new URL(p.baseUrl).origin);
+      await this.forgetKey(p, ref);
+      await this.secrets.set(ref, key);
       delete p.lastTest;
       return [];
     });
@@ -435,7 +450,9 @@ export class AiProfiles {
       const p = f.profiles.find((x) => x.id === id);
       if (!p) return ['This AI profile no longer exists.'];
       if (!isApi(p)) return ['Claude Code uses its own sign-in, not an API key.'];
-      await this.secrets.delete(keyRef(p.id, new URL(p.baseUrl).origin));
+      const ref = keyRef(p.id, new URL(p.baseUrl).origin);
+      await this.forgetKey(p, ref);
+      await this.secrets.delete(ref);
       delete p.lastTest;
       return [];
     });
@@ -504,10 +521,15 @@ export class AiProfiles {
       const p = f.profiles.find((x) => x.id === id);
       if (!p) return ['This AI profile no longer exists.'];
       if (isApi(p) && (result.origin !== new URL(p.baseUrl).origin || result.model !== p.model)) return ['The profile changed while it was being tested. Test it again.'];
+      let message = result.message;
+      if (isApi(p) && p.authHeader !== 'none') {
+        const k = await this.secrets.get(keyRef(p.id, new URL(p.baseUrl).origin));
+        if (k.state === 'ok') message = scrubSecret(message, k.value);
+      }
       p.lastTest = {
         at: this.now(),
         ok: result.ok,
-        message: result.message.slice(0, 500),
+        message: message.slice(0, 500),
         ...(isApi(p) && result.origin ? { origin: result.origin } : {}),
         ...(isApi(p) && result.model ? { model: result.model } : {}),
       };
@@ -530,6 +552,12 @@ export class AiProfiles {
 
   // ---- internals (call only inside the queue) ----
 
+  /** Before a key is replaced or deleted, the profile's stored texts lose every piece of it (UA-10). */
+  private async forgetKey(p: ApiProfile, ref: string): Promise<void> {
+    const old = await this.secrets.get(ref);
+    if (old.state === 'ok') Object.assign(p, withoutKey(p, old.value));
+  }
+
   private async load(): Promise<AiProfilesFile> {
     let file: AiProfilesFile;
     try {
@@ -542,7 +570,9 @@ export class AiProfiles {
         return fresh;
       }
       if (e instanceof NewerSchemaError) throw new Damaged(`AI settings (${AI_PROFILES_FILE}) were written by a newer QA Workbench. AI is off until you update the app.`);
-      const detail = e instanceof DataFileError && e.errors[0] ? `${e.errors[0].path} ${e.errors[0].message}` : (e as Error).message;
+      // The file's root path ("/") says nothing to the QA; a field path ("/profiles/0/kind") does.
+      const first = e instanceof DataFileError ? e.errors[0] : undefined;
+      const detail = first ? (first.path && first.path !== '/' ? `${first.path} ${first.message}` : first.message) : (e as Error).message;
       throw new Damaged(`AI settings (${AI_PROFILES_FILE}) are damaged (${detail}). AI is off until you use Reset AI settings.`);
     }
     const problem = fileProblem(file);
@@ -591,12 +621,14 @@ export class AiProfiles {
       const origin = new URL(p.baseUrl).origin;
       let key: KeyState = 'not-needed';
       let keyProblemText: string | null = null;
+      let shown: ApiProfile = p;
       if (p.authHeader !== 'none') {
         const r = await this.secrets.get(keyRef(p.id, origin));
         key = r.state;
         if (r.state === 'unreadable') keyProblemText = r.reason;
+        if (r.state === 'ok') shown = withoutKey(p, r.value);
       }
-      profiles.push({ profile: p, origin, key, keyProblem: keyProblemText, active: f.active === p.id });
+      profiles.push({ profile: shown, origin, key, keyProblem: keyProblemText, active: f.active === p.id });
     }
     return { state: 'ok', active: f.active ?? null, profiles };
   }

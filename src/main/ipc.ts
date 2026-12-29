@@ -9,6 +9,9 @@ import type { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IntakeError, type DocumentIntake } from './core/docs/documentIntake';
 import { SourceError, type SourceSync } from './core/source/sourceSync';
 import type { ClaudeStatus } from './core/ai/claudeStatus';
+import type { AiProfiles } from './core/ai/aiProfiles';
+import type { AiStatus } from './core/ai/aiStatus';
+import { changeDto, claudeCodeDto, profilesDto, statusDto } from './aiIpc';
 import type { AccountRegistry } from './core/accounts/accountRegistry';
 import type { JiraSettings } from './core/jira/jiraSettings';
 import type { WorkbenchSettings } from './core/settings/workbenchSettings';
@@ -73,8 +76,15 @@ export interface Services {
   jira: JiraSettings;
   /** Test-account registry (F1-07). */
   accounts: AccountRegistry;
-  /** AI status and AI settings of this machine (F1-06a). */
-  ai: ClaudeStatus;
+  /**
+   * AI settings of this machine (Universal AI §3.8): profiles (keys write-only), the status of the active
+   * profile, and the Claude Code card (F1-06a). The same instances serve AI jobs.
+   */
+  ai: {
+    profiles: Pick<AiProfiles, 'list' | 'save' | 'setKey' | 'clearKey' | 'remove' | 'activate' | 'acceptPrivacy' | 'reset'>;
+    status: Pick<AiStatus, 'status'>;
+    claudeCode: Pick<ClaudeStatus, 'status' | 'setBinary' | 'setPersonalAccepted'>;
+  };
   /** Free space on the data folder's disk (C-13). */
   diskStatus: () => Promise<DiskStatus>;
   projects: ProjectService;
@@ -314,7 +324,9 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
     await shell.openExternal(RELEASES_URL);
     return { ok: true as const };
   });
-  handle('ai.status', devOrigin, (req) => services.ai.status(req.refresh));
+  // AI (UA-10, Universal AI §3.8): every response is built field by field in aiIpc.ts and never holds a key.
+  handle('ai.status', devOrigin, async (req) => statusDto(await services.ai.status.status(req.refresh)));
+  handle('ai.claudeCode.status', devOrigin, async (req) => claudeCodeDto(await services.ai.claudeCode.status(req.refresh)));
   handle('ai.chooseBinary', devOrigin, async (req) => {
     let file: string | null = null;
     if (!req.auto) {
@@ -322,12 +334,27 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
       if (!file) return { ok: false as const, cancelled: true, error: null };
     }
     try {
-      return { ok: true as const, status: await services.ai.setBinary(file) };
+      return { ok: true as const, status: claudeCodeDto(await services.ai.claudeCode.setBinary(file)) };
     } catch (e) {
       return { ok: false as const, cancelled: false, error: (e as Error).message };
     }
   });
-  handle('ai.setPersonalInstructions', devOrigin, (req) => services.ai.setPersonalAccepted(req.accepted));
+  handle('ai.setPersonalInstructions', devOrigin, async (req) => claudeCodeDto(await services.ai.claudeCode.setPersonalAccepted(req.accepted)));
+  handle('ai.profiles.list', devOrigin, async () => profilesDto(await services.ai.profiles.list()));
+  handle('ai.profiles.save', devOrigin, async (req) => changeDto(await services.ai.profiles.save(req)));
+  handle('ai.profiles.setKey', devOrigin, async (req) => {
+    try {
+      return changeDto(await services.ai.profiles.setKey(req.id, req.key));
+    } catch (e) {
+      if (e instanceof SecretUnavailableError) return { ok: false as const, errors: [e.message] };
+      throw e;
+    }
+  });
+  handle('ai.profiles.clearKey', devOrigin, async (req) => changeDto(await services.ai.profiles.clearKey(req.id)));
+  handle('ai.profiles.remove', devOrigin, async (req) => changeDto(await services.ai.profiles.remove(req.id)));
+  handle('ai.profiles.activate', devOrigin, async (req) => changeDto(await services.ai.profiles.activate(req.id)));
+  handle('ai.profiles.acceptPrivacy', devOrigin, async (req) => changeDto(await services.ai.profiles.acceptPrivacy(req.id, req.origin)));
+  handle('ai.profiles.reset', devOrigin, async () => profilesDto(await services.ai.profiles.reset()));
   handle('disk.status', devOrigin, () => services.diskStatus());
   // Projects (F1-01a): app.yaml is validated in ProjectService; the renderer never names a path.
   handle('project.list', devOrigin, () => services.projects.list());

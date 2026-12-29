@@ -6,7 +6,7 @@ import { AboutPanel, DataFolderPanel } from './SettingsAbout';
 import { JiraPanel } from './SettingsJira';
 import { WorkbenchPanel } from './SettingsWorkbench';
 
-// Settings tab (FR-17): AI status (F1-06a), identity, run defaults and production blocklists, Jira,
+// Settings tab (FR-17): AI providers (F1-06a, UA-10), identity, run defaults and production blocklists, Jira,
 // excluded source files (F1-05b), data folder and About (F1-06b).
 export function SettingsPage() {
   return (
@@ -21,32 +21,58 @@ export function SettingsPage() {
   );
 }
 
-type AiStatus = IpcResponse<'ai.status'>;
+type ClaudeCard = IpcResponse<'ai.claudeCode.status'>;
+type AiState = IpcResponse<'ai.status'>;
+type AiProfilesList = IpcResponse<'ai.profiles.list'>;
+interface AiLoaded {
+  card: ClaudeCard | null;
+  status: AiState;
+  profiles: AiProfilesList;
+}
 const SOURCE_LABEL: Record<string, string> = { settings: 'chosen in Settings', install: 'install location', ide: 'IDE extension', path: 'PATH' };
+const CLAUDE_SHARING = "Documents, release notes and source are sent to Anthropic through Claude Code; your Claude account's own data settings apply.";
 
-// F1-06a: is AI usable on this machine (Claude Code found, supported version, signed in, G-16)?
+/** The Claude Code card first, then the active profile's status (it reuses that check) and the profiles. */
+async function loadAi(card: () => Promise<ClaudeCard | null>): Promise<AiLoaded> {
+  const c = await card();
+  const [status, profiles] = await Promise.all([invoke('ai.status', { refresh: false }), invoke('ai.profiles.list', {})]);
+  return { card: c, status, profiles };
+}
+
+// AI providers (F1-06a; Universal AI UA-10, minimal until UA-12): the active profile's status, the Claude
+// Code card (found, supported version, signed in, G-16) and its data-sharing acceptance (G3r M7).
 function AiPanel() {
-  const [st, setSt] = useState<AiStatus | null>(null);
+  const [card, setCard] = useState<ClaudeCard | null>(null);
+  const [status, setStatus] = useState<AiState | null>(null);
+  const [profiles, setProfiles] = useState<AiProfilesList | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
 
-  const run = useCallback(async (f: () => Promise<AiStatus | null>) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await f();
-      if (r) setSt(r);
-    } catch (e) {
-      setError(errText(e));
-    } finally {
-      setBusy(false);
-    }
+  const show = useCallback((r: AiLoaded) => {
+    if (r.card) setCard(r.card);
+    setStatus(r.status);
+    setProfiles(r.profiles);
   }, []);
+  const run = useCallback(
+    async (f: () => Promise<ClaudeCard | null>) => {
+      setBusy(true);
+      setError(null);
+      try {
+        show(await loadAi(f));
+      } catch (e) {
+        setError(errText(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [show],
+  );
   useEffect(() => {
     // First load (busy starts true); later checks go through run().
-    invoke('ai.status', { refresh: false }).then(
+    loadAi(() => invoke('ai.claudeCode.status', { refresh: false })).then(
       (r) => {
-        setSt(r);
+        show(r);
         setBusy(false);
       },
       (e: unknown) => {
@@ -54,7 +80,7 @@ function AiPanel() {
         setBusy(false);
       },
     );
-  }, []);
+  }, [show]);
 
   const choose = (auto: boolean) =>
     run(async () => {
@@ -63,50 +89,112 @@ function AiPanel() {
       if (r.error) setError(r.error);
       return null;
     });
+  // A profile change; the card keeps its last check, status and profiles are read again.
+  const change = (f: () => Promise<string[]>) =>
+    run(async () => {
+      const errors = await f();
+      if (errors.length > 0) setError(errors.join(' '));
+      return null;
+    });
+  const switchToClaude = (id: string, accepted: boolean) =>
+    change(async () => {
+      if (!accepted) {
+        const a = await invoke('ai.profiles.acceptPrivacy', { id });
+        if (!a.ok) return a.errors;
+      }
+      const r = await invoke('ai.profiles.activate', { id });
+      return r.ok ? [] : r.errors;
+    });
+  const reset = () =>
+    change(async () => {
+      await invoke('ai.profiles.reset', {});
+      setConfirmReset(false);
+      return [];
+    });
+
+  const claude = profiles?.state === 'ok' ? (profiles.profiles.find((p) => p.kind === 'claude-code') ?? null) : null;
+  const other = status?.profile && status.profile.kind !== 'claude-code' ? status.profile : null;
 
   return (
-    <section className="panel" aria-label="AI status" data-testid="ai">
+    <section className="panel" aria-label="AI providers" data-testid="ai">
       <div className="doc-head">
-        <h2>AI: Claude Code</h2>
-        <button className="ghost small" onClick={() => void run(() => invoke('ai.status', { refresh: true }))} disabled={busy} data-testid="ai-refresh">
+        <h2>AI providers</h2>
+        <button className="ghost small" onClick={() => void run(() => invoke('ai.claudeCode.status', { refresh: true }))} disabled={busy} data-testid="ai-refresh">
           {busy ? 'Checking…' : 'Check again'}
         </button>
       </div>
-      <p className="muted small-text">QA Workbench runs your own Claude Code sign-in for AI jobs. Account details are never read or stored.</p>
       {error && <p className="error" role="alert" data-testid="ai-error">{error}</p>}
-      {st && (
+      {status && (
         <>
-          <p className={`ai-state ${st.available ? 'ok-text' : 'error'}`} data-testid="ai-state">
-            {st.available ? 'AI is ready.' : 'AI is off.'}
+          <p className={`ai-state ${status.ready ? 'ok-text' : 'error'}`} data-testid="ai-state">
+            {status.ready && status.profile ? `AI is ready (${status.profile.name}).` : 'AI is off.'}
           </p>
-          {st.blockers.length > 0 && (
+          {status.blockers.length > 0 && (
             <ul className="error small-text" data-testid="ai-blockers">
-              {st.blockers.map((b) => <li key={b}>{b}</li>)}
+              {status.blockers.map((b) => <li key={b}>{b}</li>)}
             </ul>
           )}
-          {st.warnings.map((w) => <p key={w} className="small-text warn-text" data-testid="ai-warning">{w}</p>)}
+          {status.warnings.map((w) => <p key={w} className="small-text warn-text" data-testid="ai-warning">{w}</p>)}
+        </>
+      )}
+      {profiles?.state === 'damaged' &&
+        (confirmReset ? (
+          <span className="row-actions" data-testid="ai-reset-confirm">
+            <span className="muted small-text">Delete the AI settings and every stored AI key on this computer? Claude Code then has to be switched on again.</span>
+            <button className="small" onClick={() => void reset()} disabled={busy} data-testid="ai-reset-yes">Yes, reset</button>
+            <button className="ghost small" onClick={() => setConfirmReset(false)}>No</button>
+          </span>
+        ) : (
+          <button className="ghost small" onClick={() => setConfirmReset(true)} disabled={busy} data-testid="ai-reset">Reset AI settings…</button>
+        ))}
+      <h3 className="panel-title ai-sub">Claude Code</h3>
+      <p className="muted small-text">QA Workbench runs your own Claude Code sign-in for AI jobs. Account details are never read or stored.</p>
+      {claude && (
+        <div className="small-text" data-testid="ai-sharing">
+          <p className={claude.dataSharingAcceptedAt ? 'muted' : undefined}>
+            {CLAUDE_SHARING}
+            {claude.dataSharingAcceptedAt &&
+              (claude.dataSharingCarriedOver ? ' Accepted (carried over from your earlier use of Claude Code).' : ` Accepted on ${new Date(claude.dataSharingAcceptedAt).toLocaleDateString()}.`)}
+          </p>
+          {!claude.active && (
+            <div className="row-actions">
+              <button className="small" onClick={() => void switchToClaude(claude.id, claude.dataSharingAcceptedAt !== null)} disabled={busy} data-testid="ai-use-claude">
+                {claude.dataSharingAcceptedAt ? 'Use Claude Code for AI jobs' : 'Accept and use Claude Code'}
+              </button>
+              {other && <span className="muted">AI jobs now use "{other.name}".</span>}
+            </div>
+          )}
+        </div>
+      )}
+      {card && (
+        <>
           <dl className="src-facts">
             <dt>Program</dt>
-            <dd className="mono" data-testid="ai-binary">{st.binary ? st.binary.path : '—'}{st.binary && <span className="muted"> ({SOURCE_LABEL[st.binary.source]})</span>}</dd>
+            <dd className="mono" data-testid="ai-binary">{card.binary ? card.binary.path : '—'}{card.binary && <span className="muted"> ({SOURCE_LABEL[card.binary.source]})</span>}</dd>
             <dt>Version</dt>
-            <dd data-testid="ai-version">{st.version ?? '—'} <span className="muted small-text">(supported from {st.min}; tested up to {st.maxTested})</span></dd>
+            <dd data-testid="ai-version">{card.version ?? '—'} <span className="muted small-text">(supported from {card.min}; tested up to {card.maxTested})</span></dd>
             <dt>Signed in</dt>
-            <dd data-testid="ai-auth">{st.auth === 'signed-in' ? `Yes${st.authMethod ? ` (${st.authMethod})` : ''}` : st.auth === 'signed-out' ? 'No' : 'Unknown'}</dd>
+            <dd data-testid="ai-auth">{card.auth === 'signed-in' ? `Yes${card.authMethod ? ` (${card.authMethod})` : ''}` : card.auth === 'signed-out' ? 'No' : 'Unknown'}</dd>
             <dt>Checked</dt>
-            <dd>{new Date(st.checkedAt).toLocaleString()}</dd>
+            <dd>{new Date(card.checkedAt).toLocaleString()}</dd>
           </dl>
+          {!claude?.active && card.blockers.length > 0 && (
+            <ul className="error small-text" data-testid="ai-claude-blockers">
+              {card.blockers.map((b) => <li key={b}>{b}</li>)}
+            </ul>
+          )}
           <div className="row-actions ai-actions">
             <button className="ghost small" onClick={() => void choose(false)} disabled={busy} data-testid="ai-choose">Choose program…</button>
-            {(st.binary?.source === 'settings' || st.binaryProblem) && (
+            {(card.binary?.source === 'settings' || card.binaryProblem) && (
               <button className="ghost small" onClick={() => void choose(true)} disabled={busy} data-testid="ai-auto">Use automatic detection</button>
             )}
           </div>
           <h3 className="panel-title ai-sub">Personal Claude instructions</h3>
-          {st.personal.exclusionVerified ? (
+          {card.personal.exclusionVerified ? (
             <p className="small-text muted" data-testid="ai-personal">Your personal instructions (~/.claude/CLAUDE.md) are not used by QA Workbench jobs on this system (verified).</p>
-          ) : st.personal.exists ? (
+          ) : card.personal.exists ? (
             <label className="small-text check" data-testid="ai-personal">
-              <input type="checkbox" checked={st.personal.accepted} disabled={busy} onChange={(e) => void run(() => invoke('ai.setPersonalInstructions', { accepted: e.target.checked }))} data-testid="ai-personal-accept" />
+              <input type="checkbox" checked={card.personal.accepted} disabled={busy} onChange={(e) => void run(() => invoke('ai.setPersonalInstructions', { accepted: e.target.checked }))} data-testid="ai-personal-accept" />
               Your personal Claude instructions (~/.claude/CLAUDE.md) apply to QA Workbench jobs. Leave unchecked to keep AI jobs off on this system.
             </label>
           ) : (

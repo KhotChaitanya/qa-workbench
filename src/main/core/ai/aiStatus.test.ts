@@ -118,6 +118,17 @@ describe('AiStatus: API profiles (§2.1, §3.8)', () => {
     expect((await e.status.status()).blockers).toEqual([expect.stringMatching(/last connection test of "Custom" failed: HTTP 401: invalid key\. Fix it/)]);
   });
 
+  it('shows a failed test message without the key, even when it was stored unscrubbed (UA-10)', async () => {
+    const e = env();
+    await readyApi(e);
+    const f = JSON.parse(await fs.readFile(path.join(userData, AI_PROFILES_FILE), 'utf8')) as { profiles: Record<string, unknown>[] };
+    f.profiles[1]!.lastTest = { at: T0.toISOString(), ok: false, message: `HTTP 401: ${KEY} is not valid.`, origin: A, model: 'm1' };
+    await e.store.writeAtomic(AI_PROFILES_FILE, JSON.stringify(f));
+    const s = await e.status.status();
+    expect(s.blockers).toEqual(['The last connection test of "Custom" failed: HTTP 401: *** is not valid. Fix it and test again.']);
+    expect(JSON.stringify(s)).not.toContain(KEY.slice(0, 8));
+  });
+
   it('reports a key that can no longer be decrypted', async () => {
     const e = env();
     await readyApi(e);

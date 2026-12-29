@@ -6,9 +6,11 @@
 //   and also needs its data-sharing acceptance (G3r M7).
 // - `check()` returns the status and the stored profile from one read, so a job can take its snapshot
 //   from the same state it was judged ready on (G3r B2, used by UA-08a).
-// - Nothing here returns or logs a key.
+// - Nothing here returns or logs a key; a failed test's stored message is scrubbed of the profile's key
+//   once more before it becomes a blocker (UA-10).
 import type { ClaudeStatus, ClaudeStatusView } from './claudeStatus';
 import { isApi, keyRef, type AiKind, type AiProfile, type AiProfiles, type KeyState } from './aiProfiles';
+import { scrubSecret } from './engine/http';
 import type { AiUsageLedger, LastQuota } from './aiUsage';
 import type { SecretStore } from '../secrets/secretStore';
 
@@ -74,16 +76,18 @@ export class AiStatus {
     const origin = url.origin;
     if (p.privacyAcceptedOrigin !== origin) blockers.push(`Accept that documents, release notes and source are sent to ${origin} (Settings → AI providers).`);
     let key: KeyState = 'not-needed';
+    let keyValue: string | null = null;
     if (p.authHeader !== 'none') {
       const r = await this.secrets.get(keyRef(p.id, origin));
       key = r.state;
+      if (r.state === 'ok') keyValue = r.value;
       if (r.state === 'missing') blockers.push(`Enter the API key of "${p.name}" in Settings.`);
       if (r.state === 'unreadable') blockers.push(`The stored API key of "${p.name}" cannot be used: ${r.reason}.`);
     }
     const t = p.lastTest;
     const sameTarget = t !== undefined && t.origin === origin && t.model === p.model;
     if (!sameTarget) blockers.push(`Test the connection of "${p.name}" (${p.model} at ${url.host}) in Settings.`);
-    else if (!t.ok) blockers.push(`The last connection test of "${p.name}" failed: ${t.message} Fix it and test again.`);
+    else if (!t.ok) blockers.push(`The last connection test of "${p.name}" failed: ${scrubSecret(t.message, keyValue)} Fix it and test again.`);
 
     if (!(p.qualification?.passed && p.qualification.model === p.model)) {
       warnings.push(`${p.model} has not passed the qualification check; its results may be weak. Every proposal is still validated and needs your approval.`);

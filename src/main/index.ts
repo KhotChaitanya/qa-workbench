@@ -243,7 +243,7 @@ if (!app.requestSingleInstanceLock()) {
     // AI profiles (UA-09): the first start of this version creates ai-profiles.json before anything can
     // write ai.json (design §3.9; IPC and registerIpc come later, the window last). One instance and one
     // settings queue for profiles, the usage ledger and the fallback answers. AI jobs take their readiness
-    // and profile snapshot from AiStatus (UA-08a); the renderer still reads the Claude Code status until UA-10.
+    // and profile snapshot from AiStatus (UA-08a); Settings uses the same instances over IPC (UA-10).
     const aiQueue = new SerialQueue();
     const aiProfiles = new AiProfiles(userStore, secrets, aiQueue);
     const migrated = await aiProfiles.ensure().catch((e: unknown) => {
@@ -348,7 +348,7 @@ if (!app.requestSingleInstanceLock()) {
       testCases,
       caseImport: new CaseImport(currentStore, sheets, testCases),
       source: sourceSync,
-      ai: claudeStatus,
+      ai: { profiles: aiProfiles, status: aiStatus, claudeCode: claudeStatus },
       workbench: workbenchSettings,
       jira: jiraSettings,
       accounts,
