@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "label": "openai-chat 400-responses-only (hand-written from the provider docs, no key; replace with a recording when one exists)",
+  "recordedAt": "2026-12-29T00:00:00.000Z",
+  "model": "gpt-test",
+  "request": {
+    "method": "POST",
+    "url": "https://api.openai.com/v1/chat/completions",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "model": "gpt-test",
+      "messages": [
+        {
+          "role": "system",
+          "content": "s"
+        },
+        {
+          "role": "user",
+          "content": "u"
+        }
+      ],
+      "max_completion_tokens": 32768
+    }
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": {
+        "message": "This model is only supported in v1/responses and not in v1/chat/completions.",
+        "type": "invalid_request_error",
+        "param": "model",
+        "code": null
+      }
+    }
+  }
+}

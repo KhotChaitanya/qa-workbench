@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "label": "openai-chat 401 (hand-written from the provider docs, no key; replace with a recording when one exists)",
+  "recordedAt": "2026-12-29T00:00:00.000Z",
+  "model": "gpt-test",
+  "request": {
+    "method": "POST",
+    "url": "https://api.openai.com/v1/chat/completions",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "model": "gpt-test",
+      "messages": [
+        {
+          "role": "system",
+          "content": "s"
+        },
+        {
+          "role": "user",
+          "content": "u"
+        }
+      ],
+      "max_completion_tokens": 32768
+    }
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": {
+        "message": "Incorrect API key provided: sk-test-****************WXYZ. You can find your API key at https://platform.openai.com/account/api-keys.",
+        "type": "invalid_request_error",
+        "param": null,
+        "code": "invalid_api_key"
+      }
+    }
+  }
+}

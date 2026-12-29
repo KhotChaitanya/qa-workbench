@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "label": "openai-chat 429-rate (hand-written from the provider docs, no key; replace with a recording when one exists)",
+  "recordedAt": "2026-12-29T00:00:00.000Z",
+  "model": "gpt-test",
+  "request": {
+    "method": "POST",
+    "url": "https://api.openai.com/v1/chat/completions",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "model": "gpt-test",
+      "messages": [
+        {
+          "role": "system",
+          "content": "s"
+        },
+        {
+          "role": "user",
+          "content": "u"
+        }
+      ],
+      "max_completion_tokens": 32768
+    }
+  },
+  "response": {
+    "status": 429,
+    "headers": {
+      "content-type": "application/json",
+      "retry-after-ms": "1200",
+      "x-ratelimit-remaining-requests": "0",
+      "x-ratelimit-reset-requests": "1.2s"
+    },
+    "body": {
+      "error": {
+        "message": "Rate limit reached for requests",
+        "type": "requests",
+        "param": null,
+        "code": "rate_limit_exceeded"
+      }
+    }
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "label": "openai-chat content-filter (hand-written from the provider docs, no key; replace with a recording when one exists)",
+  "recordedAt": "2026-12-29T00:00:00.000Z",
+  "model": "gpt-test",
+  "request": {
+    "method": "POST",
+    "url": "https://api.openai.com/v1/chat/completions",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "model": "gpt-test",
+      "messages": [
+        {
+          "role": "system",
+          "content": "s"
+        },
+        {
+          "role": "user",
+          "content": "u"
+        }
+      ],
+      "max_completion_tokens": 32768
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "id": "chatcmpl-1",
+      "object": "chat.completion",
+      "created": 1767000000,
+      "model": "gpt-test-2026-01-01",
+      "choices": [
+        {
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": null
+          },
+          "finish_reason": "content_filter"
+        }
+      ],
+      "usage": {
+        "prompt_tokens": 1200,
+        "completion_tokens": 80,
+        "total_tokens": 1280,
+        "prompt_tokens_details": {
+          "cached_tokens": 1024
+        }
+      }
+    }
+  }
+}

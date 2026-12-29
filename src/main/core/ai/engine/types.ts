@@ -18,6 +18,8 @@ export interface ToolCall {
   name: string;
   /** Parsed JSON arguments; validated by the engine before the tool runs. */
   args: unknown;
+  /** Set when the provider sent arguments that are not valid JSON; the call never runs. */
+  argsError?: string;
 }
 
 export interface ToolResult {
@@ -83,6 +85,8 @@ export interface CompleteResult {
   usage: Usage;
   answeredBy: AnsweredBy;
   stop: StopKind;
+  /** True when the provider sent no usage and the adapter estimated it (chars / 4). */
+  usageEstimated: boolean;
 }
 
 export interface ProviderAdapter {
