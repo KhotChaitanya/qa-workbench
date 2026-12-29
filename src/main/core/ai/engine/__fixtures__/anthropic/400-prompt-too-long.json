@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "label": "anthropic 400-prompt-too-long (hand-written from the API docs read in S-U5, no live call; replace with a recording when a key exists)",
+  "recordedAt": "2026-12-29T00:00:00.000Z",
+  "model": "claude-test",
+  "request": {
+    "method": "POST",
+    "url": "https://api.anthropic.com/v1/messages",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "model": "claude-test",
+      "max_tokens": 32768,
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "u"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "content-type": "application/json",
+      "request-id": "req_test02"
+    },
+    "body": {
+      "type": "error",
+      "error": {
+        "type": "invalid_request_error",
+        "message": "prompt is too long: 210000 tokens > 200000 maximum"
+      },
+      "request_id": "req_test02"
+    }
+  }
+}

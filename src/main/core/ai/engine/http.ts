@@ -225,6 +225,16 @@ export interface HttpLogEntry {
   attempt: number;
   outcome: 'ok' | 'retry' | 'error';
   errorKind?: string;
+  /** The provider's request id (`request-id` / `x-request-id`), for support; holds no secret (§3.4d). */
+  requestId?: string;
+}
+
+const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/** A provider request id from the answer headers, only when it looks like one. */
+export function requestIdOf(headers: Headers): string | null {
+  const v = (headers.get('request-id') ?? headers.get('x-request-id'))?.trim() ?? '';
+  return REQUEST_ID.test(v) ? v : null;
 }
 
 /** Retry waiting shared by all requests of one AI round (cap 5 min, §3.2). */
@@ -336,6 +346,7 @@ export class HttpClient {
     const timer = setTimeout(() => timeout.abort(), timeoutMs);
     const signal = AbortSignal.any([req.signal, timeout.signal]);
     const started = now();
+    let requestId: string | null = null;
     const entry = (status: number | null, outcome: HttpLogEntry['outcome'], errorKind?: string): HttpLogEntry => ({
       host,
       model: req.model,
@@ -344,6 +355,7 @@ export class HttpClient {
       attempt,
       outcome,
       ...(errorKind ? { errorKind } : {}),
+      ...(requestId ? { requestId } : {}),
     });
     // Lower-case names so an adapter's `User-Agent` cannot sit beside ours.
     const headers: Record<string, string> = {};
@@ -371,6 +383,7 @@ export class HttpClient {
         log(entry(null, 'error', err.kind));
         throw err;
       }
+      requestId = requestIdOf(res.headers);
       let text: string;
       try {
         text = await readCapped(res, MAX_BODY_BYTES);

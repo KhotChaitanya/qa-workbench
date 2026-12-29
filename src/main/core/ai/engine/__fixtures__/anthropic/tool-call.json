@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "label": "anthropic tool-call (hand-written from the API docs read in S-U5, no live call; replace with a recording when a key exists)",
+  "recordedAt": "2026-12-29T00:00:00.000Z",
+  "model": "claude-test",
+  "request": {
+    "method": "POST",
+    "url": "https://api.anthropic.com/v1/messages",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "model": "claude-test",
+      "max_tokens": 32768,
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "u"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "request-id": "req_test01"
+    },
+    "body": {
+      "id": "msg_test",
+      "type": "message",
+      "role": "assistant",
+      "model": "claude-test",
+      "content": [
+        {
+          "type": "thinking",
+          "thinking": "",
+          "signature": "sigTestA1"
+        },
+        {
+          "type": "text",
+          "text": "I will read the notes."
+        },
+        {
+          "type": "tool_use",
+          "id": "toolu_t01",
+          "name": "read_file",
+          "input": {
+            "path": "inputs/notes.md"
+          }
+        }
+      ],
+      "stop_reason": "tool_use",
+      "stop_sequence": null,
+      "usage": {
+        "input_tokens": 900,
+        "cache_creation_input_tokens": 2048,
+        "cache_read_input_tokens": 4096,
+        "output_tokens": 150
+      }
+    }
+  }
+}

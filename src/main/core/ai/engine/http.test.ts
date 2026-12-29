@@ -13,6 +13,7 @@ import {
   classifyHttpError,
   networkError,
   providerMessage,
+  requestIdOf,
   scrubSecret,
   type FetchLike,
   type HttpLogEntry,
@@ -356,5 +357,15 @@ describe('HttpClient.request (retry policy)', () => {
     const p = c2.request(req({ signal: job.signal }));
     setTimeout(() => job.abort(), 20);
     await expect(p).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('requestIdOf', () => {
+  it('takes request-id, then x-request-id, and only when it looks like an id', () => {
+    expect(requestIdOf(new Headers({ 'request-id': 'req_011CabC' }))).toBe('req_011CabC');
+    expect(requestIdOf(new Headers({ 'x-request-id': 'abc-123' }))).toBe('abc-123');
+    expect(requestIdOf(new Headers({ 'request-id': 'id with spaces; key=x' }))).toBeNull();
+    expect(requestIdOf(new Headers({ 'request-id': 'a'.repeat(129) }))).toBeNull();
+    expect(requestIdOf(new Headers())).toBeNull();
   });
 });
