@@ -28,6 +28,7 @@ import { TestCaseStore } from './core/testCases/testCaseStore';
 import { CaseImport } from './core/testCases/caseImport';
 import { SOURCE_SYNC_JOB, SourceSync } from './core/source/sourceSync';
 import { ClaudeStatus } from './core/ai/claudeStatus';
+import { AiProfiles } from './core/ai/aiProfiles';
 import { JiraSettings } from './core/jira/jiraSettings';
 import { AccountRegistry } from './core/accounts/accountRegistry';
 import { JobWorkspaces } from './core/ai/jobWorkspace';
@@ -235,6 +236,13 @@ if (!app.requestSingleInstanceLock()) {
     const sourceSync = new SourceSync(currentStore, jobs, projectQueue, reindex);
     // AI status (F1-06a): settings of this machine in userData/ai.json.
     const userStore = new FileStore(app.getPath('userData'), { gate: new SchemaVersionGate() });
+    // AI profiles (UA-09): the first start of this version creates ai-profiles.json before anything can
+    // write ai.json (design §3.9; IPC and registerIpc come later, the window last). IPC: UA-10; dispatch: UA-08a.
+    const migrated = await new AiProfiles(userStore, secrets).ensure().catch((e: unknown) => {
+      console.error('AI profiles setup failed:', (e as Error).message);
+      return 'exists' as const;
+    });
+    if (migrated !== 'exists') console.warn(`AI profiles created (${migrated === 'upgrade' ? 'Claude Code kept active' : 'new install, no provider active'})`);
     const aiStatus = new ClaudeStatus(userStore);
     // Settings (F1-06b): workbench.yaml form; Jira site/email in userData/jira.json, token in SecretStore.
     const workbenchSettings = new WorkbenchSettings(currentStore);

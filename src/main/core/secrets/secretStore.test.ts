@@ -110,4 +110,20 @@ describe('SecretStore', () => {
     await expect(st.get('../x')).rejects.toThrow(/invalid secret reference/);
     await expect(st.set('jira:x', '')).rejects.toThrow(/1 to 10000/);
   });
+
+  it('lists references by prefix without decrypting, skipping damaged and foreign files', async () => {
+    const { crypto, s } = fakeCrypto();
+    const st = new SecretStore(dir, crypto);
+    expect(await st.refs('ai:')).toEqual([]); // no folder yet
+    await st.set('ai:p00000001:abcdef12', 'k-1');
+    await st.set('ai:p00000002:abcdef12', 'k-2');
+    await st.set('jira:token', 't-1');
+    await fs.writeFile(path.join(dir, `${'0'.repeat(40)}.json`), '{bad');
+    await fs.writeFile(path.join(dir, 'notes.txt'), 'x');
+    const files = (await fs.readdir(dir)).filter((n) => /^[a-f0-9]{40}\.json$/.test(n) && !n.startsWith('0000'));
+    await fs.copyFile(path.join(dir, files[0]!), path.join(dir, `${'f'.repeat(40)}.json`)); // a copy under a name that is not its ref's
+    s.key = 0x11; // values no longer decryptable: listing must not need them
+    expect((await st.refs('ai:')).sort()).toEqual(['ai:p00000001:abcdef12', 'ai:p00000002:abcdef12']);
+    expect(await st.refs('jira:')).toEqual(['jira:token']);
+  });
 });

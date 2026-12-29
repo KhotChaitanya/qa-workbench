@@ -16,7 +16,7 @@ import { compareBaselines, type SourceBaseline } from '../source/sourceSync';
 import { classifyOutcome, QUOTA_MESSAGE, SIGN_IN_MESSAGE } from './aiOutcome';
 import { runClaude, type ClaudeRunInput, type ClaudeRunOutcome } from './claudeAdapter';
 import type { InvocationFiles } from './claudeInvocation';
-import type { AiStatus } from './claudeStatus';
+import type { ClaudeStatusView } from './claudeStatus';
 import type { JobWorkspaces, WorkspaceInput } from './jobWorkspace';
 import { OutputError, type OutFile, type OutLimits, type ProposalType, type Proposals } from './proposals';
 
@@ -51,7 +51,7 @@ export interface AiJobDeps {
   proposals: Proposals;
   /** SourceSync.baseline */
   baseline: (ctx: JobContext<unknown>, slug: string) => Promise<SourceBaseline>;
-  aiStatus: (refresh?: boolean) => Promise<AiStatus>;
+  aiStatus: (refresh?: boolean) => Promise<ClaudeStatusView>;
   files: InvocationFiles;
   platform: NodeJS.Platform;
   home: string;

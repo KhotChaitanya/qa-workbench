@@ -1,0 +1,337 @@
+import * as fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { FileStore } from '../fileStore';
+import { SchemaVersionGate } from '../schemaVersionGate';
+import { validateData } from '../schemas';
+import { SecretStore, type SecretCrypto } from '../secrets/secretStore';
+import {
+  AI_PROFILES_FILE,
+  AiProfiles,
+  isLoopback,
+  keyProblem,
+  keyRef,
+  originOf,
+  type ApiProfile,
+  type ClaudeCodeProfile,
+  type ProfilesView,
+  type SaveInput,
+} from './aiProfiles';
+
+const T0 = new Date('2026-12-29T10:00:00Z');
+const KEY = 'AIzaTestKey0123456789abcdefghijkl';
+
+function fakeCrypto() {
+  const s = { available: true };
+  const crypto: SecretCrypto = {
+    isAvailable: async () => s.available,
+    encrypt: async (plain) => Buffer.from(`x:${plain}`, 'utf8'),
+    decrypt: async (blob) => ({ value: blob.toString('utf8').slice(2), shouldReEncrypt: false }),
+  };
+  return { crypto, s };
+}
+
+let tmp: string;
+let userData: string;
+beforeEach(async () => {
+  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'qawb-aip-')));
+  userData = path.join(tmp, 'userData');
+  await fs.mkdir(userData);
+});
+afterEach(() => fs.rm(tmp, { recursive: true, force: true }));
+
+function env() {
+  const store = new FileStore(userData, { gate: new SchemaVersionGate() });
+  const { crypto, s } = fakeCrypto();
+  const secrets = new SecretStore(path.join(userData, 'secrets'), crypto);
+  let n = 0;
+  const profiles = new AiProfiles(store, secrets, undefined, { now: () => T0, randomId: () => `p${(++n).toString(16).padStart(8, '0')}` });
+  return { store, secrets, profiles, cryptoState: s };
+}
+
+const fileOnDisk = async (): Promise<Record<string, unknown>> => JSON.parse(await fs.readFile(path.join(userData, AI_PROFILES_FILE), 'utf8')) as Record<string, unknown>;
+const ok = (v: ProfilesView): Extract<ProfilesView, { state: 'ok' }> => {
+  if (v.state !== 'ok') throw new Error(v.problem);
+  return v;
+};
+const gemini = (over: Partial<Extract<SaveInput, { preset: string }>> = {}): SaveInput => ({ kind: 'gemini', name: 'Gemini', preset: 'gemini', model: 'gemini-test', ...over });
+
+async function added(profiles: AiProfiles, input: SaveInput = gemini()): Promise<ApiProfile> {
+  const r = await profiles.save(input);
+  if (!r.ok) throw new Error(r.errors.join('; '));
+  const v = ok(r.view);
+  return v.profiles[v.profiles.length - 1]!.profile as ApiProfile;
+}
+
+describe('AiProfiles: first-start migration (§3.9)', () => {
+  it('fresh install: one Claude Code profile, inactive, without acceptance; later starts leave the file alone', async () => {
+    const { profiles } = env();
+    expect(await profiles.ensure()).toBe('fresh');
+    expect(await fileOnDisk()).toEqual({ schemaVersion: 1, profiles: [{ id: 'p00000001', name: 'Claude Code', kind: 'claude-code' }] });
+    const before = await fs.readFile(path.join(userData, AI_PROFILES_FILE), 'utf8');
+    await fs.writeFile(path.join(userData, 'ai.json'), '{"schemaVersion":1}');
+    expect(await profiles.ensure()).toBe('exists');
+    expect(await fs.readFile(path.join(userData, AI_PROFILES_FILE), 'utf8')).toBe(before);
+  });
+
+  it('upgrade (ai.json, or userData/claude/ from an earlier job): Claude Code active with the acceptance carried over', async () => {
+    for (const mark of ['ai.json', 'claude']) {
+      await fs.rm(userData, { recursive: true, force: true });
+      await fs.mkdir(userData);
+      if (mark === 'claude') await fs.mkdir(path.join(userData, 'claude'));
+      else await fs.writeFile(path.join(userData, mark), '{"schemaVersion":1}');
+      const { profiles } = env();
+      expect(await profiles.ensure()).toBe('upgrade');
+      expect(await fileOnDisk()).toEqual({
+        schemaVersion: 1,
+        active: 'p00000001',
+        profiles: [{ id: 'p00000001', name: 'Claude Code', kind: 'claude-code', dataSharingAcceptedAt: T0.toISOString(), dataSharingCarriedOver: true }],
+      });
+    }
+  });
+
+  it('a file deleted while the app runs comes back fresh and inactive, never as a migration', async () => {
+    await fs.writeFile(path.join(userData, 'ai.json'), '{"schemaVersion":1}');
+    const { profiles } = env();
+    await profiles.ensure();
+    await fs.rm(path.join(userData, AI_PROFILES_FILE));
+    const v = ok(await profiles.list());
+    expect([v.active, (v.profiles[0]!.profile as ClaudeCodeProfile).dataSharingAcceptedAt]).toEqual([null, undefined]);
+  });
+});
+
+describe('AiProfiles: damaged file and Reset (§3.8, G3r m5, M7)', () => {
+  it('reports a damaged file, refuses every change, never overwrites it; Reset removes it and all ai: keys only', async () => {
+    const { profiles, secrets } = env();
+    await profiles.ensure();
+    const p = await added(profiles);
+    await profiles.setKey(p.id, KEY);
+    await secrets.set('jira:token', 'jira-secret');
+    for (const bad of ['{nope', JSON.stringify({ schemaVersion: 1, profiles: [{ id: 'p1', name: 'x', kind: 'gemini' }] })]) {
+      await fs.writeFile(path.join(userData, AI_PROFILES_FILE), bad);
+      const v = await profiles.list();
+      expect(v.state).toBe('damaged');
+      if (v.state === 'damaged') expect(v.problem).toMatch(/damaged .*Reset AI settings/);
+      const r = await profiles.activate(null);
+      expect(r.ok).toBe(false);
+      expect(await fs.readFile(path.join(userData, AI_PROFILES_FILE), 'utf8')).toBe(bad);
+    }
+    const after = ok(await profiles.reset());
+    expect(after.active).toBeNull();
+    expect(after.profiles.map((x) => [x.profile.kind, (x.profile as ClaudeCodeProfile).dataSharingAcceptedAt])).toEqual([['claude-code', undefined]]);
+    expect(await secrets.refs('ai:')).toEqual([]);
+    expect(await secrets.refs('jira:')).toEqual(['jira:token']);
+  });
+
+  it('treats duplicate ids, two Claude Code profiles and an unknown active id as damage', async () => {
+    const { profiles } = env();
+    const cc = { name: 'Claude Code', kind: 'claude-code' };
+    for (const f of [
+      { schemaVersion: 1, profiles: [{ id: 'p00000001', ...cc }, { id: 'p00000001', ...cc, name: 'B' }] },
+      { schemaVersion: 1, profiles: [{ id: 'p00000001', ...cc }, { id: 'p00000002', ...cc }] },
+      { schemaVersion: 1, active: 'p00000009', profiles: [{ id: 'p00000001', ...cc }] },
+    ]) {
+      await fs.writeFile(path.join(userData, AI_PROFILES_FILE), JSON.stringify(f));
+      expect((await profiles.list()).state).toBe('damaged');
+    }
+  });
+
+  it('turns AI off for a file written by a newer version', async () => {
+    const { profiles } = env();
+    await fs.writeFile(path.join(userData, AI_PROFILES_FILE), JSON.stringify({ schemaVersion: 2, profiles: [] }));
+    const v = await profiles.list();
+    expect(v.state === 'damaged' && v.problem).toMatch(/newer QA Workbench/);
+  });
+});
+
+describe('AiProfiles: save (§3.8)', () => {
+  it('fills preset defaults and stores no key field', async () => {
+    const { profiles } = env();
+    await profiles.ensure();
+    const p = await added(profiles);
+    expect(p).toEqual({
+      id: 'p00000002',
+      name: 'Gemini',
+      kind: 'gemini',
+      preset: 'gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com',
+      model: 'gemini-test',
+      authHeader: 'x-goog-api-key',
+      contextTokens: 200_000,
+      maxOutputTokens: 32_768,
+      requestTimeoutS: 300,
+    });
+    const chat = await added(profiles, { kind: 'openai-chat', name: 'OR', preset: 'openrouter', model: 'openai/gpt-test', reasoningEffort: 'low' });
+    expect([chat.tokenField, chat.reasoningEffort, chat.authHeader]).toEqual(['max_tokens', 'low', 'bearer']);
+    const local = await added(profiles, { kind: 'openai-chat', name: 'Local', preset: 'ollama', model: 'llama3.3:70b' });
+    expect([local.authHeader, local.baseUrl, local.contextTokens, local.maxOutputTokens]).toEqual(['none', 'http://localhost:11434/v1', 32_768, 8_192]);
+    const anth = await added(profiles, { kind: 'anthropic', name: 'Claude API', preset: 'anthropic', model: 'claude-sonnet-5-6' });
+    expect([anth.requestTimeoutS, anth.maxOutputTokens]).toEqual([600, 32_768]);
+  });
+
+  it('refuses bad addresses, model ids, headers, limits and settings the provider does not take', async () => {
+    const { profiles } = env();
+    await profiles.ensure();
+    const cases: [SaveInput, RegExp][] = [
+      [gemini({ baseUrl: 'http://example.com' }), /https/i],
+      [gemini({ baseUrl: 'https://user:pw@example.com' }), /./],
+      [gemini({ model: '../v1/files' }), /model id/],
+      [gemini({ model: 'models/gemini x' }), /model id/],
+      [{ kind: 'openai-chat', name: 'X', preset: 'custom', baseUrl: 'https://llm.example.com/v1', model: 'm', authHeader: 'none' }, /localhost/],
+      [gemini({ tokenField: 'max_tokens' }), /token field/],
+      [{ kind: 'openai-chat', name: 'G', preset: 'groq', model: 'm', reasoningEffort: 'high' }, /reasoning effort/],
+      [{ kind: 'anthropic', name: 'A', preset: 'anthropic', model: 'claude-x', maxOutputTokens: 64_000 }, /between 256 and 32768/],
+      [gemini({ contextTokens: 32_768, maxOutputTokens: 32_768 }), /smaller than the context/],
+      [gemini({ dailyTokenCap: 500 }), /daily token cap/],
+      [gemini({ requestTimeoutS: 5 }), /timeout/],
+      [gemini({ preset: 'openai' }), /Unknown provider preset/],
+      [gemini({ name: '  ' }), /name/],
+      [{ kind: 'claude-code', name: 'Second' }, /already a Claude Code profile/],
+    ];
+    for (const [input, re] of cases) {
+      const r = await profiles.save(input);
+      expect(r.ok, JSON.stringify(input)).toBe(false);
+      if (!r.ok) expect(r.errors.join(' ')).toMatch(re);
+    }
+    const p = await added(profiles);
+    const kindChange = await profiles.save({ id: p.id, kind: 'anthropic', name: 'X', preset: 'anthropic', model: 'claude-x' });
+    expect(!kindChange.ok && kindChange.errors[0]).toMatch(/cannot be changed/);
+    expect((await profiles.save(gemini({ id: 'p0000ffff' }))).ok).toBe(false);
+  });
+
+  it('a new origin deletes the old key and clears acceptance, test and qualification; a new model on the same origin keeps them', async () => {
+    const { profiles, secrets, store } = env();
+    await profiles.ensure();
+    const p = await added(profiles, { kind: 'openai-chat', name: 'C', preset: 'custom', baseUrl: 'https://a.example.com/v1', model: 'm1' });
+    await profiles.setKey(p.id, KEY);
+    await profiles.acceptPrivacy(p.id, 'https://a.example.com');
+    await profiles.recordTest(p.id, { ok: true, message: 'ok', origin: 'https://a.example.com', model: 'm1' });
+    const f = await fileOnDisk();
+    (f.profiles as Record<string, unknown>[])[1]!.qualification = { at: T0.toISOString(), model: 'm1', evalVersion: 1, passed: true, summary: 's' };
+    await store.writeAtomic(AI_PROFILES_FILE, JSON.stringify(f));
+
+    const sameOrigin = await added(profiles, { id: p.id, kind: 'openai-chat', name: 'C', preset: 'custom', baseUrl: 'https://a.example.com/v2', model: 'm2' });
+    expect([sameOrigin.privacyAcceptedOrigin, sameOrigin.lastTest?.model, sameOrigin.qualification?.model]).toEqual(['https://a.example.com', 'm1', 'm1']);
+    expect(await secrets.status(keyRef(p.id, 'https://a.example.com'))).toBe('ok');
+
+    const moved = await added(profiles, { id: p.id, kind: 'openai-chat', name: 'C', preset: 'custom', baseUrl: 'https://b.example.com/v1', model: 'm2' });
+    expect([moved.privacyAcceptedOrigin, moved.lastTest, moved.qualification]).toEqual([undefined, undefined, undefined]);
+    expect(await secrets.status(keyRef(p.id, 'https://a.example.com'))).toBe('missing');
+    const view = ok(await profiles.list()).profiles.find((x) => x.profile.id === p.id)!;
+    expect([view.origin, view.key]).toEqual(['https://b.example.com', 'missing']);
+  });
+});
+
+describe('AiProfiles: keys (§3.8, G3 B4, M3)', () => {
+  it('stores the key under the origin-bound reference, write-only; clears the last test; never returns it', async () => {
+    const { profiles, secrets } = env();
+    await profiles.ensure();
+    const p = await added(profiles);
+    await profiles.recordTest(p.id, { ok: true, message: 'ok', origin: 'https://generativelanguage.googleapis.com', model: 'gemini-test' });
+    const r = await profiles.setKey(p.id, `  ${KEY}\n`);
+    expect(r.ok).toBe(true);
+    expect(await secrets.get(keyRef(p.id, 'https://generativelanguage.googleapis.com'))).toEqual({ state: 'ok', value: KEY });
+    expect(keyRef(p.id, 'https://generativelanguage.googleapis.com')).toMatch(/^ai:p00000002:[0-9a-f]{8}$/);
+    if (r.ok) {
+      const v = ok(r.view).profiles.find((x) => x.profile.id === p.id)!;
+      expect([v.key, v.profile.lastTest]).toEqual(['ok', undefined]);
+      expect(JSON.stringify(r.view)).not.toContain(KEY);
+    }
+    expect(JSON.stringify(await profiles.list())).not.toContain(KEY);
+    expect(await fs.readFile(path.join(userData, AI_PROFILES_FILE), 'utf8')).not.toContain(KEY);
+    expect((await profiles.clearKey(p.id)).ok).toBe(true);
+    expect(await secrets.status(keyRef(p.id, 'https://generativelanguage.googleapis.com'))).toBe('missing');
+  });
+
+  it('refuses bad keys, unavailable secure storage, Claude Code and keyless profiles', async () => {
+    const { profiles, cryptoState } = env();
+    await profiles.ensure();
+    const p = await added(profiles);
+    for (const bad of ['', 'a b', 'a\u0007b', 'x'.repeat(4097)]) expect((await profiles.setKey(p.id, bad)).ok).toBe(false);
+    cryptoState.available = false;
+    const r = await profiles.setKey(p.id, KEY);
+    expect(!r.ok && r.errors[0]).toMatch(/Secure storage is not available/);
+    cryptoState.available = true;
+    expect((await profiles.setKey('p00000001', KEY)).ok).toBe(false);
+    const local = await added(profiles, { kind: 'openai-chat', name: 'Local', preset: 'ollama', model: 'llama3' });
+    expect((await profiles.setKey(local.id, KEY)).ok).toBe(false);
+    expect(ok(await profiles.list()).profiles.find((x) => x.profile.id === local.id)!.key).toBe('not-needed');
+  });
+
+  it('runs every write on one queue: a key set right after an origin change lands under the new origin', async () => {
+    const { profiles, secrets } = env();
+    await profiles.ensure();
+    const p = await added(profiles, { kind: 'openai-chat', name: 'C', preset: 'custom', baseUrl: 'https://a.example.com/v1', model: 'm' });
+    await Promise.all([profiles.save({ id: p.id, kind: 'openai-chat', name: 'C', preset: 'custom', baseUrl: 'https://b.example.com/v1', model: 'm' }), profiles.setKey(p.id, KEY)]);
+    expect(await secrets.status(keyRef(p.id, 'https://b.example.com'))).toBe('ok');
+    expect(await secrets.status(keyRef(p.id, 'https://a.example.com'))).toBe('missing');
+  });
+});
+
+describe('AiProfiles: acceptance, activation, removal, tests (§2.1, G3r B2)', () => {
+  it('activate refuses a profile without acceptance for its current origin; acceptance must name that origin', async () => {
+    const { profiles } = env();
+    await profiles.ensure();
+    const p = await added(profiles);
+    expect((await profiles.activate(p.id)).ok).toBe(false);
+    expect((await profiles.activate('p00000001')).ok).toBe(false); // Claude Code without data-sharing acceptance
+    expect((await profiles.acceptPrivacy(p.id, 'https://evil.example.com')).ok).toBe(false);
+    expect((await profiles.acceptPrivacy(p.id)).ok).toBe(false);
+    expect((await profiles.acceptPrivacy(p.id, 'https://generativelanguage.googleapis.com')).ok).toBe(true);
+    const r = await profiles.activate(p.id);
+    expect(r.ok && ok(r.view).active).toBe(p.id);
+    expect((await profiles.acceptPrivacy('p00000001')).ok).toBe(true);
+    const cc = ok(await profiles.list()).profiles[0]!.profile as ClaudeCodeProfile;
+    expect([cc.dataSharingAcceptedAt, cc.dataSharingCarriedOver]).toEqual([T0.toISOString(), undefined]);
+    expect((await profiles.activate('p00000001')).ok).toBe(true);
+    const off = await profiles.activate(null);
+    expect(off.ok && ok(off.view).active).toBeNull();
+  });
+
+  it('remove deletes the key and turns AI off when the profile was active; the Claude Code profile stays', async () => {
+    const { profiles, secrets } = env();
+    await profiles.ensure();
+    const p = await added(profiles);
+    await profiles.setKey(p.id, KEY);
+    await profiles.acceptPrivacy(p.id, 'https://generativelanguage.googleapis.com');
+    await profiles.activate(p.id);
+    const r = await profiles.remove(p.id);
+    expect(r.ok && [ok(r.view).active, ok(r.view).profiles.length]).toEqual([null, 1]);
+    expect(await secrets.refs('ai:')).toEqual([]);
+    expect((await profiles.remove('p00000001')).ok).toBe(false);
+  });
+
+  it('records test results: origin and model for API profiles, neither for Claude Code; messages cut to 500', async () => {
+    const { profiles } = env();
+    await profiles.ensure();
+    const p = await added(profiles);
+    await profiles.recordTest(p.id, { ok: false, message: 'x'.repeat(600), origin: 'https://generativelanguage.googleapis.com', model: 'gemini-test' });
+    await profiles.recordTest('p00000001', { ok: true, message: 'Claude Code ready', origin: 'https://x', model: 'y' });
+    const v = ok(await profiles.list()).profiles;
+    expect(v[1]!.profile.lastTest).toMatchObject({ ok: false, origin: 'https://generativelanguage.googleapis.com', model: 'gemini-test' });
+    expect(v[1]!.profile.lastTest!.message.length).toBe(500);
+    expect(v[0]!.profile.lastTest).toEqual({ at: T0.toISOString(), ok: true, message: 'Claude Code ready' });
+  });
+});
+
+describe('aiProfiles schema and helpers', () => {
+  it('branches on kind: Claude Code takes no API fields, API kinds need them', () => {
+    const wrap = (p: Record<string, unknown>) => ({ schemaVersion: 1, profiles: [p] });
+    expect(validateData('aiProfiles', wrap({ id: 'p00000001', name: 'C', kind: 'claude-code', baseUrl: 'https://x' })).ok).toBe(false);
+    expect(validateData('aiProfiles', wrap({ id: 'p00000001', name: 'C', kind: 'gemini', dataSharingAcceptedAt: T0.toISOString() })).ok).toBe(false);
+    const api = { id: 'p00000001', name: 'G', kind: 'gemini', preset: 'gemini', baseUrl: 'https://x.example.com', model: 'm', authHeader: 'x-goog-api-key', contextTokens: 200000, maxOutputTokens: 1000, requestTimeoutS: 300 };
+    expect(validateData('aiProfiles', wrap(api)).ok).toBe(true);
+    expect(validateData('aiProfiles', wrap({ ...api, dataSharingAcceptedAt: T0.toISOString() })).ok).toBe(false);
+    expect(validateData('aiProfiles', wrap({ ...api, key: 'k' })).ok).toBe(false);
+    expect(validateData('aiProfiles', wrap({ ...api, id: 'P1' })).ok).toBe(false);
+  });
+
+  it('checks keys, origins and loopback', () => {
+    expect(keyProblem('abc')).toBeNull();
+    expect(keyProblem('a\tb')).not.toBeNull();
+    expect(originOf('https://api.example.com/v1/')).toEqual({ base: 'https://api.example.com/v1', origin: 'https://api.example.com' });
+    expect('error' in originOf('ftp://x')).toBe(true);
+    expect([isLoopback('http://localhost:11434'), isLoopback('http://127.0.0.1:1234'), isLoopback('https://api.example.com')]).toEqual([true, true, false]);
+  });
+});

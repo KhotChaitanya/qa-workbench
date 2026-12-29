@@ -29,7 +29,7 @@ const PERSONAL_EXCLUSION_VERIFIED: readonly NodeJS.Platform[] = ['darwin'];
 export type BinarySource = 'settings' | 'install' | 'ide' | 'path';
 export type Version = [number, number, number];
 
-export interface AiStatus {
+export interface ClaudeStatusView {
   checkedAt: string;
   binary: { path: string; source: BinarySource } | null;
   /** Problem with the binary chosen in Settings (it is then not replaced by discovery). */
@@ -58,7 +58,7 @@ export function compareVersions(a: Version, b: Version): number {
 }
 
 /** Reads only `loggedIn` and `authMethod` from `claude auth status --json`; everything else is dropped. */
-export function parseAuthStatus(code: number | null, stdout: string): { auth: AiStatus['auth']; authMethod: string | null } {
+export function parseAuthStatus(code: number | null, stdout: string): { auth: ClaudeStatusView['auth']; authMethod: string | null } {
   let loggedIn: unknown;
   let method: unknown;
   try {
@@ -168,8 +168,8 @@ export interface ClaudeStatusOptions {
 }
 
 export class ClaudeStatus {
-  private last: AiStatus | null = null;
-  private running: Promise<AiStatus> | null = null;
+  private last: ClaudeStatusView | null = null;
+  private running: Promise<ClaudeStatusView> | null = null;
   private writes: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -183,7 +183,7 @@ export class ClaudeStatus {
   }
 
   /** The last result, or a fresh check (refresh, or none yet). Concurrent checks share one run. */
-  async status(refresh = false): Promise<AiStatus> {
+  async status(refresh = false): Promise<ClaudeStatusView> {
     if (this.last && !refresh) return this.last;
     this.running ??= this.check().finally(() => {
       this.running = null;
@@ -193,7 +193,7 @@ export class ClaudeStatus {
   }
 
   /** Uses this binary from now on (an absolute path from the system file dialog), or null for automatic detection. */
-  async setBinary(file: string | null): Promise<AiStatus> {
+  async setBinary(file: string | null): Promise<ClaudeStatusView> {
     if (file !== null) {
       if (!path.isAbsolute(file)) throw new Error('The Claude path must be absolute.');
       if (!(await isRunnable(file, this.platform))) throw new Error(this.platform === 'win32' ? 'Choose claude.exe.' : 'That file cannot be run. Choose the claude program.');
@@ -208,7 +208,7 @@ export class ClaudeStatus {
   }
 
   /** Records whether the user accepts that their personal Claude instructions apply to jobs (G-16). */
-  async setPersonalAccepted(accepted: boolean): Promise<AiStatus> {
+  async setPersonalAccepted(accepted: boolean): Promise<ClaudeStatusView> {
     await this.update((c) => ({ ...c, personalInstructionsAccepted: accepted }));
     return this.status(true);
   }
@@ -230,7 +230,7 @@ export class ClaudeStatus {
     return task;
   }
 
-  private async check(): Promise<AiStatus> {
+  private async check(): Promise<ClaudeStatusView> {
     const platform = this.platform;
     const home = this.o.home ?? os.homedir();
     const env = claudeEnv(this.o.env ?? process.env, platform);
@@ -245,7 +245,7 @@ export class ClaudeStatus {
       blockers.push(`AI settings (${AI_FILE}) cannot be read: ${(e as Error).message}. Choose the Claude program again to rewrite them.`);
     }
 
-    let binary: AiStatus['binary'] = null;
+    let binary: ClaudeStatusView['binary'] = null;
     let binaryProblem: string | null = null;
     if (cfg.claudePath) {
       if (await isRunnable(cfg.claudePath, platform)) binary = { path: cfg.claudePath, source: 'settings' };
@@ -262,8 +262,8 @@ export class ClaudeStatus {
     }
 
     let version: string | null = null;
-    let versionState: AiStatus['versionState'] = 'unknown';
-    let auth: AiStatus['auth'] = 'unknown';
+    let versionState: ClaudeStatusView['versionState'] = 'unknown';
+    let auth: ClaudeStatusView['auth'] = 'unknown';
     let authMethod: string | null = null;
     if (binary) {
       const v = await exec(binary.path, ['--version'], { env, timeoutMs: VERSION_TIMEOUT_MS });

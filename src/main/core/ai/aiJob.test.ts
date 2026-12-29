@@ -9,13 +9,13 @@ import { runAiTask, type AiJobDeps, type AiTask } from './aiJob';
 import type { ClaudeRunInput, ClaudeRunOutcome } from './claudeAdapter';
 import { InvocationFiles } from './claudeInvocation';
 import type { ResultEvent } from './claudeStream';
-import type { AiStatus } from './claudeStatus';
+import type { ClaudeStatusView } from './claudeStatus';
 import { JobWorkspaces } from './jobWorkspace';
 import { Proposals } from './proposals';
 
 const okResult: ResultEvent = { kind: 'result', subtype: 'success', isError: false, numTurns: 3, durationMs: 1000, costUsd: 0.1, terminalReason: 'completed', apiErrorStatus: null, deniedTools: [], text: 'Done.' };
 const outcome = (over: Partial<ClaudeRunOutcome> = {}): ClaudeRunOutcome => ({ init: {}, result: okResult, rateLimits: [], retries: [], deniedTools: [], limit: null, exit: { code: 0, signal: null, stopped: false, timedOut: false }, ...over });
-const status = (over: Partial<AiStatus> = {}): AiStatus => ({
+const status = (over: Partial<ClaudeStatusView> = {}): ClaudeStatusView => ({
   checkedAt: '2026-12-24T08:00:00Z',
   binary: { path: '/bin/claude', source: 'ide' },
   binaryProblem: null,
@@ -41,7 +41,7 @@ let seenInput: ClaudeRunInput | null;
 let statusCalls: (boolean | undefined)[];
 let runner: JobRunner;
 
-const deps = (run: (i: ClaudeRunInput) => Promise<ClaudeRunOutcome>, st: AiStatus = status()): AiJobDeps => {
+const deps = (run: (i: ClaudeRunInput) => Promise<ClaudeRunOutcome>, st: ClaudeStatusView = status()): AiJobDeps => {
   const baseline = async () => {
     baselineCalls++;
     return baselineCalls > 1 && afterBaseline ? afterBaseline : base;

@@ -10,7 +10,7 @@ import type { AiJobDeps } from '../ai/aiJob';
 import type { ClaudeRunInput, ClaudeRunOutcome } from '../ai/claudeAdapter';
 import { InvocationFiles } from '../ai/claudeInvocation';
 import type { ResultEvent } from '../ai/claudeStream';
-import type { AiStatus } from '../ai/claudeStatus';
+import type { ClaudeStatusView } from '../ai/claudeStatus';
 import { JobWorkspaces } from '../ai/jobWorkspace';
 import { Proposals, type OutFile } from '../ai/proposals';
 import type { SourceBaseline } from '../source/sourceSync';
@@ -131,7 +131,7 @@ const APP = {
 } as const;
 const okResult: ResultEvent = { kind: 'result', subtype: 'success', isError: false, numTurns: 3, durationMs: 1000, costUsd: 0.1, terminalReason: 'completed', apiErrorStatus: null, deniedTools: [], text: 'Done.' };
 const outcome = (over: Partial<ClaudeRunOutcome> = {}): ClaudeRunOutcome => ({ init: {}, result: okResult, rateLimits: [], retries: [], deniedTools: [], limit: null, exit: { code: 0, signal: null, stopped: false, timedOut: false }, ...over });
-const status: AiStatus = {
+const status: ClaudeStatusView = {
   checkedAt: '2026-12-24T08:00:00Z', binary: { path: '/bin/claude', source: 'ide' }, binaryProblem: null, version: '2.1.348', versionState: 'ok', auth: 'signed-in', authMethod: 'claude.ai',
   personal: { exists: false, exclusionVerified: true, accepted: false }, available: true, blockers: [], warnings: [], min: '2.1.348', maxTested: '2.1.348',
 };

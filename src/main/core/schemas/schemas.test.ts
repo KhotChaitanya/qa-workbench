@@ -11,6 +11,21 @@ const valid: Record<DataKind, () => Record<string, unknown>> = {
   appConfig: () => ({ schemaVersion: 1, dataRoot: '/Users/a/QA-Workbench' }),
   jiraConfig: () => ({ schemaVersion: 1, siteUrl: 'https://team.atlassian.net', email: 'qa@example.test' }),
   aiConfig: () => ({ schemaVersion: 1, claudePath: '/Users/a/.local/bin/claude', personalInstructionsAccepted: false }),
+  aiProfiles: () => ({
+    schemaVersion: 1, active: 'p0000000a',
+    profiles: [
+      { id: 'p0000000a', name: 'Claude Code', kind: 'claude-code', dataSharingAcceptedAt: T, dataSharingCarriedOver: true },
+      {
+        id: 'p0000000b', name: 'Gemini', kind: 'gemini', preset: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com', model: 'gemini-test',
+        authHeader: 'x-goog-api-key', contextTokens: 200000, maxOutputTokens: 32768, requestTimeoutS: 300, privacyAcceptedOrigin: 'https://generativelanguage.googleapis.com',
+        lastTest: { at: T, origin: 'https://generativelanguage.googleapis.com', model: 'gemini-test', ok: true, message: 'ok' },
+      },
+    ],
+  }),
+  aiUsage: () => ({
+    schemaVersion: 1,
+    profiles: { p0000000b: { days: { '2026-12-29': { inputTokens: 1, cachedInputTokens: 2, cacheWriteTokens: 0, outputTokens: 3, requests: 1 } }, lastQuota: { at: T } } },
+  }),
   workbench: () => ({ schemaVersion: 1, qaIdentity: { name: 'Asha', code: 'AS' } }),
   app: () => ({
     schemaVersion: 1, name: 'Demo', slug: 'demo', platforms: ['web', 'android'],

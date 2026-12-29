@@ -89,6 +89,30 @@ export class SecretStore {
   async delete(ref: string): Promise<void> {
     await fs.rm(path.join(this.dir, fileName(ref)), { force: true });
   }
+
+  /**
+   * References of the stored secrets that start with `prefix` (file names are hashes, so the reference
+   * inside each file is read; nothing is decrypted). Damaged files are skipped.
+   */
+  async refs(prefix: string): Promise<string[]> {
+    let names: string[];
+    try {
+      names = await fs.readdir(this.dir);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw e;
+    }
+    const out: string[] = [];
+    for (const name of names.filter((n) => /^[a-f0-9]{40}\.json$/.test(n)).sort()) {
+      try {
+        const ref = (JSON.parse(await this.store.readText(name)) as Partial<SecretFile>).ref;
+        if (typeof ref === 'string' && ref.startsWith(prefix) && SECRET_REF_RE.test(ref) && fileName(ref) === name) out.push(ref);
+      } catch {
+        /* damaged or vanished: not listed */
+      }
+    }
+    return out;
+  }
 }
 
 function fileName(ref: string): string {
