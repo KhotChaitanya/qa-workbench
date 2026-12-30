@@ -63,10 +63,10 @@ describe('parsing', () => {
     expect(parseAuthStatus(null, '')).toEqual({ auth: 'unknown', authMethod: null });
     expect(parseAuthStatus(0, JSON.stringify({ loggedIn: true, authMethod: 'evil <script>' }))).toEqual({ auth: 'signed-in', authMethod: null });
   });
-  it('the CLI environment keeps only what it needs (no app secrets, no API key)', () => {
-    expect(claudeEnv({ PATH: '/bin', HOME: '/h', USER: 'u', TMPDIR: '/t', LANG: 'C', SECRET_TOKEN: 's', ANTHROPIC_API_KEY: 'k', NODE_OPTIONS: '--x' }, 'darwin')).toEqual({ PATH: '/bin', HOME: '/h', USER: 'u', TMPDIR: '/t', LANG: 'C' });
-    const w = claudeEnv({ path: 'C:\\bin', userprofile: 'C:\\Users\\u', SECRET_TOKEN: 's' }, 'win32');
-    expect(w).toEqual({ Path: 'C:\\bin', USERPROFILE: 'C:\\Users\\u' });
+  it('the CLI environment keeps only what it needs (no app secrets, no API key), with Claude Code\'s own reporting off (UA-17)', () => {
+    expect(claudeEnv({ PATH: '/bin', HOME: '/h', USER: 'u', TMPDIR: '/t', LANG: 'C', SECRET_TOKEN: 's', ANTHROPIC_API_KEY: 'k', NODE_OPTIONS: '--x', DISABLE_TELEMETRY: '' }, 'darwin')).toEqual({ PATH: '/bin', HOME: '/h', USER: 'u', TMPDIR: '/t', LANG: 'C', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', DISABLE_FEEDBACK_COMMAND: '1', CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1' });
+    const w = claudeEnv({ path: 'C:\\bin', userprofile: 'C:\\Users\\u', SECRET_TOKEN: 's', disable_error_reporting: '0' }, 'win32');
+    expect(w).toEqual({ Path: 'C:\\bin', USERPROFILE: 'C:\\Users\\u', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', DISABLE_FEEDBACK_COMMAND: '1', CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1' });
   });
 });
 
@@ -126,7 +126,7 @@ describe('ClaudeStatus', () => {
     const st = await svc(cli.exec).status();
     expect(st).toMatchObject({ binary: { path: bin, source: 'install' }, version: '2.1.348', versionState: 'ok', auth: 'signed-in', authMethod: 'claude.ai', available: true, blockers: [], warnings: [] });
     expect(cli.calls.map((c) => c.args)).toEqual([['--version'], ['auth', 'status', '--json']]);
-    expect(cli.calls[0]?.env).toEqual({ PATH: '/usr/bin:/bin', HOME: home });
+    expect(cli.calls[0]?.env).toEqual({ PATH: '/usr/bin:/bin', HOME: home, DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', DISABLE_FEEDBACK_COMMAND: '1', CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1' });
     expect(JSON.stringify(st)).not.toMatch(/someone|Secret Org/);
   });
 

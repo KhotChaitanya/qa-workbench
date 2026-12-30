@@ -23,7 +23,7 @@ const PRINCIPLES: readonly (readonly [string, string])[] = [
   ['P5', 'Nothing AI-written takes effect without your approval.'],
   [
     'P6',
-    "Runs on your computer; there is no QA Workbench server. Projects, test cases and results are files in your data folder. Keys and passwords are encrypted with your operating system's secure storage; test-account login sessions are kept in the app's own storage. Data leaves your computer only for services you set up: the staging apps under test, your test inbox service (if used), your Jira (bugs you approve, with their evidence), your git server (source pulls) and the AI provider you accepted (what each AI task needs). If you choose Claude Code, it also sends its own usage and error reports, as its data settings describe. The app also downloads its test runtime from npm and Playwright.",
+    "Runs on your computer; there is no QA Workbench server. Projects, test cases and results are files in your data folder. Keys and passwords are encrypted with your operating system's secure storage; test-account login sessions are kept in the app's own storage. Data leaves your computer only for services you set up: the staging apps under test, your test inbox service (if used), your Jira (bugs you approve, with their evidence), your git server (source pulls) and the AI provider you accepted (what each AI task needs). The app also downloads its test runtime from npm and Playwright.",
   ],
 ];
 

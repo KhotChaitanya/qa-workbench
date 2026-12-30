@@ -5,7 +5,8 @@
 //   job's source folder (a deny beats any allow in Claude Code), which is checked before anything is
 //   written. Writes outside the working directories are blocked by
 //   permissions.blockWritesOutsideWorkingDirectories (key confirmed in the 2.1.348 binary).
-// - env: the discovery allowlist (claudeEnv) plus the user's proxy settings and the retry watchdog; the
+// - env: the discovery allowlist (claudeEnv, which also switches off Claude Code's own usage and error
+//   reports, UA-17) plus the user's proxy settings and the retry watchdog; the
 //   runtime Node directory goes first on PATH (the MCP server needs it). No API keys, tokens or
 //   test credentials.
 // Permission rule paths: `//abs/path` is an absolute path, `~/` the home folder, `./` the working

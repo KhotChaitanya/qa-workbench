@@ -74,7 +74,24 @@ export function parseAuthStatus(code: number | null, stdout: string): { auth: Cl
   return { auth: 'unknown', authMethod: null };
 }
 
-/** Environment for the CLI: what it needs to find its config and sign-in, nothing of the app's (S-01 finding i). */
+/**
+ * Claude Code's own reporting, off in every run the app starts (UA-17). By default the CLI sends usage
+ * metrics and, for some sign-ins, error reports to third-party logging services (Datadog), and has a
+ * feedback command and survey; DISABLE_TELEMETRY also stops feature-flag fetches. Source:
+ * code.claude.com/docs/en/data-usage, env-vars and network-config (read 30 Dec 2026). Not
+ * CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: it would also stop the CLI's auto-updates.
+ */
+export const CLAUDE_REPORTING_OFF = {
+  DISABLE_TELEMETRY: '1',
+  DISABLE_ERROR_REPORTING: '1',
+  DISABLE_FEEDBACK_COMMAND: '1',
+  CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1',
+} as const;
+
+/**
+ * Environment for the CLI: what it needs to find its config and sign-in, nothing of the app's (S-01 finding i),
+ * plus CLAUDE_REPORTING_OFF. Used by the status checks and, through jobEnv, by every AI job.
+ */
 export function claudeEnv(base: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): Record<string, string> {
   const win = platform === 'win32';
   const keep = win
@@ -85,7 +102,8 @@ export function claudeEnv(base: NodeJS.ProcessEnv, platform: NodeJS.Platform = p
     const v = win ? Object.entries(base).find(([x]) => x.toLowerCase() === k.toLowerCase())?.[1] : base[k];
     if (v) env[k] = v; // Windows names are matched without case; one entry each
   }
-  return env;
+  // Fixed values: the user's own settings of these names are not copied (not on the allowlist above).
+  return { ...env, ...CLAUDE_REPORTING_OFF };
 }
 
 export interface DiscoveryEnv {

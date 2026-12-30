@@ -148,8 +148,8 @@ describe('jobEnv', () => {
       { PATH: '/usr/bin:/bin', HOME: '/Users/qa', USER: 'qa', LANG: 'en_US.UTF-8', TMPDIR: '/tmp/x', HTTPS_PROXY: 'http://proxy:8080', no_proxy: 'localhost', ANTHROPIC_API_KEY: 'sk-x', CLAUDE_CONFIG_DIR: '/evil', NODE_OPTIONS: '--require /evil.js', QAWB_SECRETS_FILE: '/s', JIRA_TOKEN: 't' },
       { platform: 'darwin', runtimeNodeDir: '/rt/node/bin' },
     );
-    expect(env).toEqual({ PATH: '/rt/node/bin:/usr/bin:/bin', HOME: '/Users/qa', USER: 'qa', LANG: 'en_US.UTF-8', TMPDIR: '/tmp/x', HTTPS_PROXY: 'http://proxy:8080', no_proxy: 'localhost', CLAUDE_CODE_RETRY_WATCHDOG: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1' });
-    expect(jobEnv({}, { platform: 'darwin', runtimeNodeDir: '/rt' })).toEqual({ PATH: '/rt', CLAUDE_CODE_RETRY_WATCHDOG: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1' });
+    expect(env).toEqual({ PATH: '/rt/node/bin:/usr/bin:/bin', HOME: '/Users/qa', USER: 'qa', LANG: 'en_US.UTF-8', TMPDIR: '/tmp/x', HTTPS_PROXY: 'http://proxy:8080', no_proxy: 'localhost', CLAUDE_CODE_RETRY_WATCHDOG: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', DISABLE_FEEDBACK_COMMAND: '1', CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1' });
+    expect(jobEnv({}, { platform: 'darwin', runtimeNodeDir: '/rt' })).toEqual({ PATH: '/rt', CLAUDE_CODE_RETRY_WATCHDOG: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', DISABLE_FEEDBACK_COMMAND: '1', CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1' });
   });
 
   it('Windows: names matched without case, one proxy entry, Path extended', () => {
@@ -157,6 +157,19 @@ describe('jobEnv', () => {
     expect(env['Path']).toBe('C:\\rt\\node;C:\\Windows');
     expect(Object.keys(env).filter((k) => k.toLowerCase() === 'https_proxy')).toHaveLength(1);
     expect(Object.keys(env).some((k) => /anthropic/i.test(k))).toBe(false);
+    // UA-17: the reporting opt-outs on Windows too, one entry each.
+    expect(Object.fromEntries(Object.entries(env).filter(([k]) => /^(DISABLE_|CLAUDE_CODE_DISABLE_FEEDBACK)/i.test(k)))).toEqual({ DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', DISABLE_FEEDBACK_COMMAND: '1', CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1' });
+  });
+
+  it('UA-17: Claude Code\'s own reporting is off and the user\'s environment cannot switch it back on', () => {
+    const env = jobEnv({ PATH: '/bin', HOME: '/h', DISABLE_TELEMETRY: '', DISABLE_ERROR_REPORTING: '0', disable_feedback_command: 'false', CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '' }, { platform: 'darwin' });
+    expect(env).toEqual({ PATH: '/bin', HOME: '/h', CLAUDE_CODE_RETRY_WATCHDOG: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', DISABLE_FEEDBACK_COMMAND: '1', CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1' });
+    const w = jobEnv({ Path: 'C:\\bin', disable_telemetry: '', Disable_Error_Reporting: '0' }, { platform: 'win32' });
+    expect(Object.keys(w).filter((k) => k.toLowerCase() === 'disable_telemetry')).toEqual(['DISABLE_TELEMETRY']);
+    expect(Object.keys(w).filter((k) => k.toLowerCase() === 'disable_error_reporting')).toEqual(['DISABLE_ERROR_REPORTING']);
+    expect(w['DISABLE_TELEMETRY']).toBe('1');
+    // Not the broad switch: it would also stop the CLI's auto-updates.
+    expect(Object.keys(env).some((k) => /NONESSENTIAL|AUTOUPDATER|DISABLE_UPDATES/i.test(k))).toBe(false);
   });
 });
 
