@@ -1055,7 +1055,7 @@ opened. The complete license is preserved in
         <text x="54" y="74" class="t-muted" font-size="10" font-weight="600">01 / QA engineer</text>
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-1" x="40" y="176" width="853" height="104" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="54" y="198" class="t-muted" font-size="10" font-weight="600">02 / Claude Code (headless)</text>
+        <text x="54" y="198" class="t-muted" font-size="10" font-weight="600">02 / AI: Claude Code or API</text>
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-2" x="40" y="300" width="853" height="104" rx="10" class="c-lane" stroke-width="1"/>
         <text x="54" y="322" class="t-muted" font-size="10" font-weight="600">03 / QA Workbench</text>
@@ -1130,8 +1130,8 @@ opened. The complete license is preserved in
           <text x="820.4" y="131" class="t-muted" font-size="8" text-anchor="middle">filed only after approval</text>
         </g>
 
-        <g id="node-draft" data-node-id="draft" data-node-label="Draft tests" tabindex="0" role="button" aria-label="Focus Draft tests, test cases + scripts, Claude Code (headless) › Design + approve" aria-pressed="false" data-node-kind="backend" data-node-sublabel="test cases + scripts" data-node-context="Claude Code (headless) › Design + approve">
-          <title>Draft tests · test cases + scripts · Claude Code (headless) › Design + approve</title>
+        <g id="node-draft" data-node-id="draft" data-node-label="Draft tests" tabindex="0" role="button" aria-label="Focus Draft tests, test cases + scripts, AI: Claude Code or API › Design + approve" aria-pressed="false" data-node-kind="backend" data-node-sublabel="test cases + scripts" data-node-context="AI: Claude Code or API › Design + approve">
+          <title>Draft tests · test cases + scripts · AI: Claude Code or API › Design + approve</title>
           <rect x="198" y="217" width="92" height="52" rx="8" class="c-mask"/>
           <rect x="198" y="217" width="92" height="52" rx="8" class="c-backend" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-1;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(204 223) scale(0.6875)">

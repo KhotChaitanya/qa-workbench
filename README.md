@@ -4,7 +4,7 @@
 
 ### Write tests with AI. Run them safely on staging. Report bugs in minutes.
 
-A desktop app for small QA teams: **Claude Code** drafts the test cases and Playwright / Appium scripts, a person approves them, and every run goes through a **production guard** that only lets traffic reach staging.
+A desktop app for small QA teams: **the AI of your choice** (Claude Code, an API provider such as OpenAI, Gemini or Anthropic, or a local model) drafts the test cases and Playwright / Appium scripts, a person approves them, and every run goes through a **production guard** that only lets traffic reach staging.
 
 [![Electron 45](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)](https://www.electronjs.org)
 [![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev)
@@ -40,7 +40,7 @@ Each app under test is a **project**: staging URLs, allowed hosts, test accounts
 <td width="33%" valign="top">
 
 ### 🤖 AI-drafted tests
-Claude Code reads your docs and source, then proposes **test cases and scripts**. Nothing is saved until you approve it.
+The AI (Claude Code, or a model you reach with an API key) reads your docs and source, then proposes **test cases and scripts**. Nothing is saved until you approve it.
 
 </td>
 <td width="33%" valign="top">
@@ -77,11 +77,11 @@ Screenshots, traces and logs for every run, plus a **Jira bug draft** you review
 ## 🧭 How it works
 
 <div align="center">
-<img src=".github/readme/journey.svg" alt="QA Workbench journey: the QA adds a project, Claude Code drafts tests, the QA approves them, the app saves them atomically, scripts run through the production guard to the staging app only, production is blocked, results become evidence and a Jira bug draft." width="100%">
+<img src=".github/readme/journey.svg" alt="QA Workbench journey: the QA adds a project, the AI (Claude Code or an API provider) drafts tests, the QA approves them, the app saves them atomically, scripts run through the production guard to the staging app only, production is blocked, results become evidence and a Jira bug draft." width="100%">
 </div>
 
 1. **Prepare.** Add the app: staging URLs, the hosts tests may reach, documents and test accounts.
-2. **Design + approve.** Claude Code (running headless on your machine) drafts test cases and scripts. You approve or send them back.
+2. **Design + approve.** The AI drafts test cases and scripts: Claude Code running headless on your machine, or a model from the API provider you set up (a local model keeps everything on your computer). You approve or send them back.
 3. **Run on staging.** Scripts run in the app's own pinned runtime. All their traffic goes through the production guard.
 4. **Report.** Results, screenshots and traces are kept per run. A failed test becomes a Jira bug draft.
 
@@ -122,7 +122,8 @@ Screenshots, traces and logs for every run, plus a **Jira bug draft** you review
 | 🚧 | **Tests only reach staging** | Every test request goes through the guard. Hosts are canonicalised and matched against the allow list (deny wins). The resolved address is checked again after DNS: loopback, private and link-local addresses are refused unless that host is listed by exact name. If the guard stops, traffic stops. |
 | 🔒 | **The UI cannot touch your machine** | Sandboxed renderer, context isolation, no Node integration, strict CSP, no new windows or navigation, Electron fuses set in the build. |
 | 📨 | **Narrow, checked IPC** | One `invoke()` function, an allow-list of channels, origin check and zod validation in the main process. |
-| 🔑 | **Secrets stay in the main process** | The Jira token is encrypted with the OS keychain (`safeStorage`) and is never sent to the UI or written to logs. Test-account passwords are staging-only by design. |
+| 🔑 | **Secrets stay in the main process** | The Jira token and AI provider API keys are encrypted with the OS keychain (`safeStorage`) and are never sent to the UI or written to logs. An API key is only ever sent to the address it was entered for. Test-account passwords are staging-only by design. |
+| 🤖 | **The AI has no shell, web or code tools** | Claude Code runs restricted, and its tool list is checked at the start of every job. A model on an API key gets only the app's own file tools, and every tool call is checked before it runs. Data goes only to the AI provider you accepted in Settings. |
 | 📂 | **Files stay in the data folder** | Every path built from user or AI input is checked to stay inside it, including symlinks. |
 | ✍️ | **People approve AI output** | Proposals are staged and applied only after approval, with a crash-safe journal. |
 
@@ -137,7 +138,7 @@ Screenshots, traces and logs for every run, plus a **Jira bug draft** you review
 | 💻 | macOS or Windows | |
 | 🟢 | **Node.js 22.12 or newer** | `node -v` |
 | 📦 | **Git** | `git --version` |
-| 🤖 | **Claude Code**, signed in (for the AI features) | `claude --version` |
+| 🤖 | **One AI provider** (for the AI features): Claude Code signed in, an API key (OpenAI-compatible, Gemini or Anthropic), or a local model server such as Ollama | `claude --version`, or **Settings → AI providers → Test connection** |
 
 ### 1️⃣ Clone and install
 
@@ -179,6 +180,7 @@ Before the first run, the app downloads and verifies its own Node packages, Play
 | Production guard proxy | ✅ Done |
 | Pinned test runtime with verified downloads | ✅ Done |
 | Notification centre (in-app + desktop) | ✅ Done |
+| AI providers: Claude Code, or an API key (OpenAI-compatible incl. local models, OpenAI Responses, Gemini, Anthropic) | 🧪 Built; live runs and model checks pending |
 | Electron hardening pass, retention and disk checks | 🔜 Next |
 | Config, Knowledge, Test Design, Automation, Run screens | 🔜 Planned |
 | Results, Jira bug drafts, Dashboard, Explore | 🔜 Planned |
@@ -219,6 +221,7 @@ src/
 │       ├── index/        SQLite index (utility process)
 │       ├── approvals/    staged AI output and the approval journal
 │       ├── jobs/         job runner, process trees, masking
+│       ├── ai/           AI jobs: Claude Code or the agent engine (API providers)
 │       ├── guard/        production guard proxy
 │       ├── runtime/      pinned test runtime: status and install
 │       ├── notifications/ in-app and desktop notifications
