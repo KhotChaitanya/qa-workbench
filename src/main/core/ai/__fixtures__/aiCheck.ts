@@ -16,6 +16,7 @@ export function claudeCheck(cs: ClaudeStatusView): AiCheck {
       blockers: [...cs.blockers],
       warnings: [...cs.warnings],
       lastQuota: null,
+      capReached: false,
     },
     profile: { ...CLAUDE_PROFILE },
     claude: cs,

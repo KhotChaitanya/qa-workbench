@@ -12,16 +12,18 @@
 //   last quota event (AI status). The daily cap is checked before every request (engine beforeRequest).
 // - A refused key marks the profile's connection test failed, for the snapshot's origin and model and the
 //   key the job sent (UA-11): a key replaced while the job ran is not marked.
-// - Turns answered by a provider fallback model are kept per proposal (ai-answers.json).
+// - Turns answered by a provider fallback model are kept per proposal (ai-answers.json). Model names the
+//   provider sends are scrubbed of the key after each request; a name that is not a model id is stored
+//   as "unnamed-model" (UA-12).
 import type { JobContext } from '../jobs/jobRunner';
 import type { SecretStore } from '../secrets/secretStore';
-import type { AiAnswers } from './aiAnswers';
+import { storedModelNames, type AiAnswers } from './aiAnswers';
 import type { EngineDeps } from './aiJob';
-import { isApi, keyFingerprint, originOf, type AiProfiles } from './aiProfiles';
+import { isApi, keyFingerprint, originOf, testedSettings, type AiProfiles } from './aiProfiles';
 import type { AiUsageLedger } from './aiUsage';
 import { AnthropicAdapter, type AnthropicConfig } from './engine/anthropic';
 import { GeminiAdapter, type GeminiConfig } from './engine/gemini';
-import { HttpClient, type FetchLike, type HttpClientOptions, type HttpLogEntry } from './engine/http';
+import { HttpClient, scrubSecret, type FetchLike, type HttpClientOptions, type HttpLogEntry } from './engine/http';
 import { chatPreset, OpenAiChatAdapter, type OpenAiChatConfig } from './engine/openaiChat';
 import { OpenAiResponsesAdapter, responsesPreset, type OpenAiResponsesConfig } from './engine/openaiResponses';
 import { QuotaError, RequestError, type CompleteRequest, type CompleteResult, type ProviderAdapter } from './engine/types';
@@ -122,6 +124,19 @@ export async function checkedKey(o: Pick<EngineWiringOptions, 'profiles' | 'secr
   return k.value;
 }
 
+/**
+ * The provider names the answering model (and, for a fallback, the declining one). A name that carries
+ * the key (a misbehaving gateway) is scrubbed before it reaches the engine's counts, the job log or
+ * ai-answers.json, which the review screen shows (UA-12).
+ */
+function withScrubbedModels(r: CompleteResult, key: string | null): CompleteResult {
+  if (key === null) return r;
+  const model = scrubSecret(r.answeredBy.model, key);
+  const fallbackFrom = r.answeredBy.fallbackFrom === null ? null : scrubSecret(r.answeredBy.fallbackFrom, key);
+  if (model === r.answeredBy.model && fallbackFrom === r.answeredBy.fallbackFrom) return r;
+  return { ...r, answeredBy: { model, fallbackFrom } };
+}
+
 /** The job's adapter: the re-check and the key before each request, the ledger after it. */
 class GuardedAdapter implements ProviderAdapter {
   constructor(
@@ -142,7 +157,7 @@ class GuardedAdapter implements ProviderAdapter {
     try {
       const r = await this.inner.adapter.complete(req);
       await this.o.usage.record(this.snap.profileId, r.usage);
-      return r;
+      return withScrubbedModels(r, key);
     } catch (e) {
       if (e instanceof QuotaError) await this.o.usage.recordQuota(this.snap.profileId, e.resetsAt);
       throw e;
@@ -164,7 +179,7 @@ export function createEngineDeps(o: EngineWiringOptions): EngineDeps {
       const keySent = sent.get(snap);
       if (keySent === undefined) return; // no request of this job was sent
       // Refused (no change) when the profile's origin, model or key changed meanwhile: its test is stale anyway.
-      await o.profiles.recordTest(snap.profileId, { ok: false, message, target: { origin: snap.origin, model: snap.model, keyFingerprint: keySent } });
+      await o.profiles.recordTest(snap.profileId, { ok: false, message, target: { origin: snap.origin, model: snap.model, keyFingerprint: keySent, settings: testedSettings(snap) } });
     },
     dailyCap: async (snap) => {
       if (snap.dailyTokenCap === null) return null;
@@ -172,7 +187,7 @@ export function createEngineDeps(o: EngineWiringOptions): EngineDeps {
       return c.reached ? `Daily AI token cap of "${snap.name}" reached (${c.used} of ${snap.dailyTokenCap} tokens today).` : null;
     },
     fallbackAnswers: (proposalId, snap, stats) =>
-      o.answers.record(proposalId, { profileId: snap.profileId, model: snap.model, turns: stats.turns, fallbackTurns: stats.fallbackTurns, answeredBy: stats.fallbackModels }),
+      o.answers.record(proposalId, { profileId: snap.profileId, model: snap.model, turns: stats.turns, fallbackTurns: stats.fallbackTurns, answeredBy: storedModelNames(stats.fallbackModels) }),
     now,
   };
 }

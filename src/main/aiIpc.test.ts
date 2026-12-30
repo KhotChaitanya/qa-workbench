@@ -26,7 +26,9 @@ vi.mock('better-sqlite3', () => ({ default: class {} }));
 
 import { CHANNELS, type Channel } from '../shared/channels';
 import { ipcSchemas, type IpcRequest, type IpcResponse } from '../shared/ipc';
-import { AI_PROFILES_FILE, AiProfiles, keyFingerprint, SerialQueue, type ApiProfile } from './core/ai/aiProfiles';
+import { AI_PROFILES_FILE, AiProfiles, keyFingerprint, PROFILE_PRESETS, SerialQueue, type ApiProfile } from './core/ai/aiProfiles';
+import { ANTHROPIC_PRESET } from './core/ai/engine/anthropic';
+import { GEMINI_PRESET } from './core/ai/engine/gemini';
 import { AiStatus } from './core/ai/aiStatus';
 import { AiUsageLedger } from './core/ai/aiUsage';
 import { ClaudeStatus, type ExecFn } from './core/ai/claudeStatus';
@@ -154,6 +156,17 @@ describe('ai.* IPC (UA-10, Universal AI §3.8)', () => {
       profiles: [{ id: claudeId, name: 'Claude Code', kind: 'claude-code', active: false, dataSharingAcceptedAt: null, dataSharingCarriedOver: false, lastTest: null, qualification: null }],
     });
 
+    // The add-profile form's presets (UA-12): every preset of the store, field by field; Anthropic suggests its models and is "untested".
+    const presets = await call('ai.profiles.presets', {});
+    expect(presets.presets.map((p) => `${p.kind}/${p.id}`)).toEqual(PROFILE_PRESETS.map((p) => `${p.kind}/${p.id}`));
+    expect(presets.presets.find((p) => p.kind === 'gemini')).toEqual({
+      kind: 'gemini', id: 'gemini', label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com', authHeaders: ['x-goog-api-key'], tokenField: null,
+      contextTokens: GEMINI_PRESET.contextTokens, maxOutputCap: 65_536, requestTimeoutS: 300, effort: true, help: GEMINI_PRESET.help, models: [], defaultModel: null, untested: false,
+    });
+    expect(presets.presets.find((p) => p.kind === 'anthropic' && p.id === 'anthropic')).toMatchObject({ models: [...ANTHROPIC_PRESET.models], defaultModel: ANTHROPIC_PRESET.model, untested: true, authHeaders: ['x-api-key'] });
+    expect(presets.presets.find((p) => p.kind === 'anthropic' && p.id === 'custom')).toMatchObject({ baseUrl: '', models: [], defaultModel: null, untested: true });
+    expect(presets.presets.find((p) => p.id === 'ollama')).toMatchObject({ kind: 'openai-chat', authHeaders: ['none', 'bearer'], untested: false });
+
     // An API profile: saved, keyed (write-only), accepted for its origin, active.
     let v = ok(await call('ai.profiles.save', { kind: 'gemini', name: 'Gemini', preset: 'gemini', model: 'gemini-test' }));
     const id = v.state === 'ok' ? (v.profiles.find((p) => p.kind === 'gemini')?.id ?? '') : '';
@@ -187,7 +200,7 @@ describe('ai.* IPC (UA-10, Universal AI §3.8)', () => {
     expect(st).toMatchObject({ ready: true, blockers: [] });
 
     // A provider that echoed the key, recorded by a caller that did not scrub it: still never shown.
-    await e.profiles.recordTest(id, { ok: false, message: `API key ${KEY} not valid (key ends ${KEY.slice(-12)})`, target: { origin: GEMINI_ORIGIN, model: 'gemini-test', keyFingerprint: keyFingerprint(KEY) } });
+    await e.profiles.recordTest(id, { ok: false, message: `API key ${KEY} not valid (key ends ${KEY.slice(-12)})`, target: { origin: GEMINI_ORIGIN, model: 'gemini-test', keyFingerprint: keyFingerprint(KEY), settings: 'gemini/x-goog-api-key' } });
     const file = JSON.parse(await fs.readFile(path.join(userData, AI_PROFILES_FILE), 'utf8')) as { profiles: ApiProfile[] };
     const stored = file.profiles.find((p) => p.id === id);
     if (stored) stored.qualification = { at: T0.toISOString(), model: 'gemini-test', evalVersion: 1, passed: false, summary: `weak; it printed ${KEY.slice(3, 20)}` };
@@ -203,6 +216,13 @@ describe('ai.* IPC (UA-10, Universal AI §3.8)', () => {
     // Editing keeps the key (same origin); the response holds only its state.
     v = ok(await call('ai.profiles.save', { id, kind: 'gemini', name: 'Gemini 2', preset: 'gemini', model: 'gemini-test', reasoningEffort: 'low', dailyTokenCap: 50_000 }));
     expect(profileOf(v, id)).toMatchObject({ name: 'Gemini 2', key: 'ok', reasoningEffort: 'low', dailyTokenCap: 50_000, privacyAccepted: true });
+    // The daily cap (UA-12): ai.status says it is reached, so the top bar can show AI as paused.
+    expect((await call('ai.status', { refresh: false })).capReached).toBe(false);
+    await e.usage.record(id, { input: 40_000, cachedInput: 0, cacheWrite: 0, output: 10_000 });
+    st = await call('ai.status', { refresh: false });
+    expect(st.capReached).toBe(true);
+    // The test ping above also counted its tokens, so the total is a little over 50 000.
+    expect(st.warnings).toContainEqual(expect.stringMatching(/^The daily token cap of "Gemini 2" is reached \(5\d{4} tokens\); AI jobs wait until midnight\.$/));
 
     // The Claude Code card: today's shape; the program chooser and the personal-instructions switch keep it.
     const card = await call('ai.claudeCode.status', { refresh: true });
@@ -223,7 +243,7 @@ describe('ai.* IPC (UA-10, Universal AI §3.8)', () => {
     expect(profileOf(v, claudeId)).toMatchObject({ dataSharingAcceptedAt: T0.toISOString(), dataSharingCarriedOver: false });
     ok(await call('ai.profiles.activate', { id: claudeId }));
     st = await call('ai.status', { refresh: false });
-    expect(st).toMatchObject({ ready: true, key: 'not-needed', profile: { id: claudeId, kind: 'claude-code', model: null, host: null }, blockers: [], lastQuota: null });
+    expect(st).toMatchObject({ ready: true, key: 'not-needed', profile: { id: claudeId, kind: 'claude-code', model: null, host: null }, blockers: [], lastQuota: null, capReached: false });
 
     v = ok(await call('ai.profiles.clearKey', { id }));
     expect(profileOf(v, id)).toMatchObject({ key: 'missing' });

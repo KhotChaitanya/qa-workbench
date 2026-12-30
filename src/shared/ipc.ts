@@ -57,6 +57,8 @@ const aiStatus = z.object({
   blockers: z.array(z.string()),
   warnings: z.array(z.string()),
   lastQuota: z.object({ at: z.string(), resetsAt: z.string().nullable() }).nullable(),
+  /** The daily token cap is reached; jobs wait until local midnight. */
+  capReached: z.boolean(),
 });
 const aiLastTest = z.object({ at: z.string(), ok: z.boolean(), message: z.string(), origin: z.string().nullable(), model: z.string().nullable() });
 const aiQualification = z.object({ at: z.string(), model: z.string(), evalVersion: z.number().int(), passed: z.boolean(), summary: z.string() });
@@ -116,6 +118,29 @@ const aiTestRun = z.union([
   z.object({ ok: z.literal(true), report: aiTestReport, notSaved: z.string().nullable(), view: aiProfilesView }),
   z.object({ ok: z.literal(false), errors: z.array(z.string()) }),
 ]);
+/** The add-profile form's presets (UA-12), from the profiles store; `untested`: not yet run against the live service. */
+const aiPresets = z.object({
+  presets: z.array(
+    z.object({
+      kind: z.enum(API_KINDS),
+      id: z.string(),
+      label: z.string(),
+      /** Empty for a custom address. */
+      baseUrl: z.string(),
+      /** The first is the default. */
+      authHeaders: z.array(z.enum(AUTH_HEADERS)),
+      tokenField: z.enum(TOKEN_FIELDS).nullable(),
+      contextTokens: z.number().int(),
+      maxOutputCap: z.number().int(),
+      requestTimeoutS: z.number().int(),
+      effort: z.boolean(),
+      help: z.string(),
+      models: z.array(z.string()),
+      defaultModel: z.string().nullable(),
+      untested: z.boolean(),
+    }),
+  ),
+});
 /** Profile fields only, strict: no key travels with them (keys: ai.profiles.setKey). Ranges and formats are checked in the main process. */
 const aiProfileSave = z.union([
   z.object({ id: aiProfileId.optional(), kind: z.literal('claude-code'), name: z.string().max(300) }).strict(),
@@ -423,6 +448,8 @@ export const ipcSchemas = {
         text: z.string(),
         intact: z.boolean(),
         approvedText: z.string().nullable(),
+        /** Turns of the AI job answered by a provider fallback model (UA-12), from this machine's ai-answers.json. */
+        fallback: z.object({ turns: z.number().int(), fallbackTurns: z.number().int(), warning: z.string() }).nullable(),
       }),
       z.object({ ok: z.literal(false), error: z.string() }),
     ]),
@@ -601,6 +628,7 @@ export const ipcSchemas = {
   'ai.setPersonalInstructions': { request: z.object({ accepted: z.boolean() }).strict(), response: claudeCodeStatus },
   /** AI profiles (§3.8): settings, key state and data-sharing acceptance; never a key. */
   'ai.profiles.list': { request: empty, response: aiProfilesView },
+  'ai.profiles.presets': { request: empty, response: aiPresets },
   /** Adds (no id) or edits a profile. A changed origin deletes the old key and clears the acceptance and the last test (G3 B4). */
   'ai.profiles.save': { request: aiProfileSave, response: aiChange },
   /** Write-only (G3 M3): stored in SecretStore under the profile's current origin; at most 4096 characters after trimming (checked in main); the response holds only the key state. */

@@ -9,10 +9,10 @@ import type { DataFolderGate } from './core/dataFolder/dataFolderGate';
 import { IntakeError, type DocumentIntake } from './core/docs/documentIntake';
 import { SourceError, type SourceSync } from './core/source/sourceSync';
 import type { ClaudeStatus } from './core/ai/claudeStatus';
-import type { AiProfiles } from './core/ai/aiProfiles';
-import type { AiStatus } from './core/ai/aiStatus';
+import { PROFILE_PRESETS, type AiProfiles } from './core/ai/aiProfiles';
+import { UNTESTED_KINDS, type AiStatus } from './core/ai/aiStatus';
 import type { ConnectionTest } from './core/ai/connectionTest';
-import { changeDto, claudeCodeDto, profilesDto, statusDto, testDto } from './aiIpc';
+import { changeDto, claudeCodeDto, presetsDto, profilesDto, statusDto, testDto } from './aiIpc';
 import type { AccountRegistry } from './core/accounts/accountRegistry';
 import type { JiraSettings } from './core/jira/jiraSettings';
 import type { WorkbenchSettings } from './core/settings/workbenchSettings';
@@ -344,6 +344,7 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
   });
   handle('ai.setPersonalInstructions', devOrigin, async (req) => claudeCodeDto(await services.ai.claudeCode.setPersonalAccepted(req.accepted)));
   handle('ai.profiles.list', devOrigin, async () => profilesDto(await services.ai.profiles.list()));
+  handle('ai.profiles.presets', devOrigin, async () => presetsDto(PROFILE_PRESETS, UNTESTED_KINDS));
   handle('ai.profiles.save', devOrigin, async (req) => changeDto(await services.ai.profiles.save(req)));
   handle('ai.profiles.setKey', devOrigin, async (req) => {
     try {

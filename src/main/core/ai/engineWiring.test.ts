@@ -8,7 +8,7 @@ import type { JobContext } from '../jobs/jobRunner';
 import { SchemaVersionGate } from '../schemaVersionGate';
 import { SecretStore, type SecretCrypto } from '../secrets/secretStore';
 import { AiAnswers } from './aiAnswers';
-import { AI_PROFILES_FILE, AiProfiles, keyFingerprint, SerialQueue, type SaveInput } from './aiProfiles';
+import { AI_PROFILES_FILE, AiProfiles, keyFingerprint, SerialQueue, testedSettings, type ApiProfile, type SaveInput } from './aiProfiles';
 import { AiStatus } from './aiStatus';
 import { AiUsageLedger } from './aiUsage';
 import type { EngineStats } from './engine/agentEngine';
@@ -78,7 +78,7 @@ async function ready(input: SaveInput, key: string | null = KEY): Promise<ApiSna
   const id = v.profile.id;
   if (key) await must(profiles.setKey(id, key));
   await must(profiles.acceptPrivacy(id, v.origin!));
-  await must(profiles.recordTest(id, { ok: true, message: 'ok', target: { origin: v.origin!, model: (input as { model: string }).model, keyFingerprint: key ? keyFingerprint(key) : null } }));
+  await must(profiles.recordTest(id, { ok: true, message: 'ok', target: { origin: v.origin!, model: (input as { model: string }).model, keyFingerprint: key ? keyFingerprint(key) : null, settings: testedSettings(v.profile as ApiProfile) } }));
   await must(profiles.activate(id));
   const snap = takeSnapshot(await aiStatus.check());
   if (!snap.ok || snap.snapshot.kind === 'claude-code') throw new Error(JSON.stringify(snap));
@@ -317,6 +317,39 @@ describe('engine wiring: one adapter per job from the snapshot (UA-08b, design Â
     };
     await deps.fallbackAnswers('f81d4fae-7dec-11d0-a765-00a0c91e6bf6', snap, stats);
     expect(await answers.get('f81d4fae-7dec-11d0-a765-00a0c91e6bf6')).toEqual({ at: T0.toISOString(), profileId: snap.profileId, model: 'claude-test', turns: 5, fallbackTurns: 2, answeredBy: { 'claude-other': 2 } });
+  });
+
+  it('model names that carry the key are scrubbed after the request; names that are not model ids are stored as unnamed-model (UA-12)', async () => {
+    const snap = await ready({ kind: 'anthropic', name: 'Claude API', preset: 'anthropic', model: 'claude-test' });
+    const rec = fixture('anthropic', 'fallback-answer');
+    const body = structuredClone(rec.response.body) as { model: string; content: { type: string; from?: { model: string } }[] };
+    body.model = `claude-${KEY}`;
+    body.content[0]!.from!.model = `claude-test-${KEY}`;
+    const { deps } = wiring([{ ...rec, response: { ...rec.response, body } }]);
+    const j = job();
+    const adapter = await deps.adapter(j.ctx, snap);
+    const r = await adapter.complete(request(snap, j.ac.signal));
+    expect(r.answeredBy).toEqual({ model: 'claude-***', fallbackFrom: 'claude-test-***' });
+
+    const PID = 'f81d4fae-7dec-11d0-a765-00a0c91e6bf7';
+    const stats: EngineStats = {
+      turns: 4, usage: { input: 1, cachedInput: 0, cacheWrite: 0, output: 1 }, usedTokens: 2, usageEstimated: false,
+      turnsByModel: {}, fallbackTurns: 3, fallbackModels: { [r.answeredBy.model]: 1, 'claude-other': 1, 'a model with spaces': 1 },
+    };
+    await deps.fallbackAnswers(PID, snap, stats);
+    expect((await answers.get(PID))?.answeredBy).toEqual({ 'unnamed-model': 2, 'claude-other': 1 });
+    const stored = await fs.readFile(path.join(userData, 'ai-answers.json'), 'utf8');
+    for (let i = 0; i + 8 <= KEY.length; i++) expect(stored).not.toContain(KEY.slice(i, i + 8));
+  });
+
+  it('a keyless profile keeps the names as sent (nothing to scrub)', async () => {
+    const snap = await ready({ kind: 'openai-chat', name: 'Local', preset: 'ollama', model: 'llama3' }, null);
+    const { deps } = wiring([at(fixture('openai-chat', 'end-text'), 'http://localhost:11434/v1/chat/completions')]);
+    const j = job();
+    const adapter = await deps.adapter(j.ctx, snap);
+    const r = await adapter.complete(request(snap, j.ac.signal));
+    expect(r.answeredBy.fallbackFrom).toBeNull();
+    expect(r.answeredBy.model).not.toContain('***');
   });
 
   it('an adapter is not made for a key header that does not fit the provider type', () => {

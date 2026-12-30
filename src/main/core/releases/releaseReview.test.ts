@@ -7,6 +7,9 @@ import { FileStore } from '../fileStore';
 import { ProjectQueue } from '../approvals/projectQueue';
 import { ApprovalService } from '../approvals/approvalService';
 import { Proposals } from '../ai/proposals';
+import { AiAnswers } from '../ai/aiAnswers';
+import { SerialQueue } from '../ai/aiProfiles';
+import { SchemaVersionGate } from '../schemaVersionGate';
 import { ReleaseNotes } from './releaseNotes';
 import { releaseRef } from './releaseAi';
 import { ReleaseReview } from './releaseReview';
@@ -66,7 +69,7 @@ beforeEach(async () => {
   who = 'Asha QA';
   ids = 0;
   n = 0;
-  review = new ReleaseReview(() => store, approvals, async () => who, () => `ap-${++ids}`);
+  review = new ReleaseReview(() => store, approvals, async () => who, { newId: () => `ap-${++ids}` });
 });
 afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
@@ -77,10 +80,38 @@ describe('ReleaseReview.view', () => {
     await seed([{ id: 'R1' }]);
     const p = await propose('delta', 'R1', delta('R1'));
     let v = await review.view('demo', 'delta', p.id);
-    expect(v).toMatchObject({ id: p.id, kind: 'delta', releaseId: 'R1', releaseLabel: 'Label R1', status: 'pending-approval', contentHash: p.contentHash, file: 'delta.yaml', text: delta('R1'), intact: true, approvedText: null });
+    expect(v).toMatchObject({ id: p.id, kind: 'delta', releaseId: 'R1', releaseLabel: 'Label R1', status: 'pending-approval', contentHash: p.contentHash, file: 'delta.yaml', text: delta('R1'), intact: true, approvedText: null, fallback: null });
     await store.writeAtomic(`${loc({ id: 'R1' })}/delta.yaml`, 'old');
     v = await review.view('demo', 'delta', p.id);
     expect(v.approvedText).toBe('old');
+  });
+
+  it("warns when turns of the proposal's AI job were answered by a fallback model (ai-answers.json, UA-12); a failing answers store shows no warning", async () => {
+    await seed([{ id: 'R1' }]);
+    const p = await propose('delta', 'R1', delta('R1'));
+    const other = await propose('impact', 'R1', '# impact');
+    const ud = await fs.mkdtemp(path.join(os.tmpdir(), 'qawb-review-ud-'));
+    try {
+      const answers = new AiAnswers(new FileStore(ud, { gate: new SchemaVersionGate() }), new SerialQueue(), { now: () => new Date(Date.UTC(2026, 11, 29)) });
+      const withAnswers = new ReleaseReview(() => store, approvals, async () => who, { answers });
+      expect((await withAnswers.view('demo', 'delta', p.id)).fallback).toBeNull();
+      await answers.record(p.id, { profileId: 'p00000001', model: 'claude-sonnet-5-6', turns: 5, fallbackTurns: 2, answeredBy: { 'claude-fallback-test': 2 } });
+      expect((await withAnswers.view('demo', 'delta', p.id)).fallback).toEqual({
+        turns: 5,
+        fallbackTurns: 2,
+        warning: "2 of 5 AI turns were answered by claude-fallback-test after claude-sonnet-5-6 declined them (Anthropic's refusal fallback). Check this proposal with extra care.",
+      });
+      expect((await withAnswers.view('demo', 'impact', other.id)).fallback).toBeNull();
+      const failing = new ReleaseReview(() => store, approvals, async () => who, { answers: { get: async () => Promise.reject(new Error('disk')) } });
+      expect(await failing.view('demo', 'delta', p.id)).toMatchObject({ intact: true, fallback: null });
+      // A record without fallback turns (not written today, but possible in a hand-edited file) shows no warning.
+      const none = new ReleaseReview(() => store, approvals, async () => who, {
+        answers: { get: async () => ({ at: '2026-12-29T00:00:00.000Z', profileId: 'p00000001', model: 'm', turns: 3, fallbackTurns: 0, answeredBy: {} }) },
+      });
+      expect((await none.view('demo', 'delta', p.id)).fallback).toBeNull();
+    } finally {
+      await fs.rm(ud, { recursive: true, force: true });
+    }
   });
 
   it('a hotfix proposal belongs to the hotfix (first ref), not to its parent', async () => {

@@ -7,6 +7,7 @@ import { DiskBanner } from './DiskBanner';
 import { ProjectSelector, ProjectsPage, type ProjectList } from './Projects';
 import { DataFolderSetup, DataFolderWarnings, ReadOnlyBanner } from './DataFolderSetup';
 import { SettingsPage } from './Settings';
+import { AI_CHANGED_EVENT, topBarText } from './aiForm';
 import { TestCasesPanel } from './TestCases';
 import type { DataFolderStatusDto, IpcResponse } from '../../shared/ipc';
 
@@ -104,6 +105,7 @@ export function App() {
           ))}
         </nav>
         <ProjectSelector list={projects} onSelect={selectProject} onAdd={startAdd} />
+        <AiBadge onOpen={() => setTab('Settings')} />
         <ThemeToggle />
         <NotificationBell />
       </header>
@@ -124,5 +126,38 @@ export function App() {
         )}
       </main>
     </div>
+  );
+}
+
+/**
+ * Top bar (UA-12): the active AI profile and whether AI jobs can run now. Read again when the window gets
+ * focus and when the AI settings change (AI_CHANGED_EVENT); a click opens Settings.
+ */
+function AiBadge({ onOpen }: { onOpen: () => void }) {
+  const [seen, setSeen] = useState<{ status: IpcResponse<'ai.status'>; at: number } | null>(null);
+  useEffect(() => {
+    let stop = false;
+    const load = () =>
+      void invoke('ai.status', { refresh: false }).then(
+        (status) => {
+          if (!stop) setSeen({ status, at: Date.now() });
+        },
+        () => undefined,
+      );
+    load();
+    window.addEventListener('focus', load);
+    window.addEventListener(AI_CHANGED_EVENT, load);
+    return () => {
+      stop = true;
+      window.removeEventListener('focus', load);
+      window.removeEventListener(AI_CHANGED_EVENT, load);
+    };
+  }, []);
+  const t = topBarText(seen?.status ?? null, seen?.at ?? 0);
+  return (
+    <button className={`ai-badge ${t.state}`} onClick={onOpen} title={t.title} data-testid="ai-badge">
+      <span className="ai-dot" aria-hidden="true" />
+      <span className="ai-badge-text">{t.text}</span>
+    </button>
   );
 }

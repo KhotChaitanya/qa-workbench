@@ -74,7 +74,7 @@ async function readyApi(e: ReturnType<typeof env>) {
   const id = 'p00000002';
   await must(e.profiles.setKey(id, KEY));
   await must(e.profiles.acceptPrivacy(id, A));
-  await must(e.profiles.recordTest(id, { ok: true, message: 'ok', target: { origin: A, model: 'm1', keyFingerprint: keyFingerprint(KEY) } }));
+  await must(e.profiles.recordTest(id, { ok: true, message: 'ok', target: { origin: A, model: 'm1', keyFingerprint: keyFingerprint(KEY), settings: 'custom/bearer' } }));
   await must(e.profiles.activate(id));
   return id;
 }
@@ -114,7 +114,7 @@ describe('AiStatus: API profiles (§2.1, §3.8)', () => {
     f.profiles[1]!.lastTest = { at: T0.toISOString(), ok: true, message: 'ok', origin: 'https://elsewhere.example.com', model: 'm2' };
     await e.store.writeAtomic(AI_PROFILES_FILE, JSON.stringify(f));
     expect((await e.status.status()).blockers).toEqual([expect.stringMatching(/Test the connection of "Custom"/)]);
-    await must(e.profiles.recordTest(id, { ok: false, message: 'HTTP 401: invalid key.', target: { origin: A, model: 'm2', keyFingerprint: keyFingerprint(KEY) } }));
+    await must(e.profiles.recordTest(id, { ok: false, message: 'HTTP 401: invalid key.', target: { origin: A, model: 'm2', keyFingerprint: keyFingerprint(KEY), settings: 'custom/bearer' } }));
     expect((await e.status.status()).blockers).toEqual([expect.stringMatching(/last connection test of "Custom" failed: HTTP 401: invalid key\. Fix it/)]);
   });
 
@@ -143,7 +143,7 @@ describe('AiStatus: API profiles (§2.1, §3.8)', () => {
     await e.profiles.ensure();
     await must(e.profiles.save({ kind: 'openai-chat', name: 'Local', preset: 'ollama', model: 'llama3' }));
     await must(e.profiles.acceptPrivacy('p00000002', 'http://localhost:11434'));
-    await must(e.profiles.recordTest('p00000002', { ok: true, message: 'ok', target: { origin: 'http://localhost:11434', model: 'llama3', keyFingerprint: null } }));
+    await must(e.profiles.recordTest('p00000002', { ok: true, message: 'ok', target: { origin: 'http://localhost:11434', model: 'llama3', keyFingerprint: null, settings: 'ollama/none' } }));
     await must(e.profiles.activate('p00000002'));
     expect(await e.status.status()).toMatchObject({ ready: true, key: 'not-needed', blockers: [] });
   });
@@ -153,12 +153,14 @@ describe('AiStatus: API profiles (§2.1, §3.8)', () => {
     const id = await readyApi(e);
     let s = await e.status.status();
     expect(s.warnings).toEqual([expect.stringMatching(/m1 has not passed the qualification check/)]);
+    expect(s.capReached).toBe(false);
     await must(e.profiles.save(custom({ id, dailyTokenCap: 10_000 })));
     await e.usage.record(id, { input: 4000, cachedInput: 5000, cacheWrite: 0, output: 1000 });
     await e.usage.recordQuota(id, null);
     s = await e.status.status();
     expect(s.ready).toBe(true);
     expect(s.warnings[1]).toMatch(/daily token cap of "Custom" is reached \(10000 tokens\)/);
+    expect(s.capReached).toBe(true); // UA-12: the top bar shows AI as paused
     expect(s.lastQuota).toEqual({ at: T0.toISOString(), resetsAt: null });
 
     const f = JSON.parse(await fs.readFile(path.join(userData, AI_PROFILES_FILE), 'utf8')) as { profiles: Record<string, unknown>[] };
@@ -169,7 +171,7 @@ describe('AiStatus: API profiles (§2.1, §3.8)', () => {
     await must(e.profiles.save({ kind: 'anthropic', name: 'Claude API', preset: 'anthropic', model: 'claude-sonnet-5-6' }));
     await must(e.profiles.setKey('p00000003', KEY));
     await must(e.profiles.acceptPrivacy('p00000003', 'https://api.anthropic.com'));
-    await must(e.profiles.recordTest('p00000003', { ok: true, message: 'ok', target: { origin: 'https://api.anthropic.com', model: 'claude-sonnet-5-6', keyFingerprint: keyFingerprint(KEY) } }));
+    await must(e.profiles.recordTest('p00000003', { ok: true, message: 'ok', target: { origin: 'https://api.anthropic.com', model: 'claude-sonnet-5-6', keyFingerprint: keyFingerprint(KEY), settings: 'anthropic/x-api-key' } }));
     await must(e.profiles.activate('p00000003'));
     expect((await e.status.status()).warnings).toEqual([expect.stringMatching(/qualification/), expect.stringMatching(/untested/)]);
   });

@@ -23,6 +23,8 @@ export interface AiStatusView {
   blockers: string[];
   warnings: string[];
   lastQuota: LastQuota | null;
+  /** The profile's daily token cap is reached: AI jobs wait until local midnight (UA-12: the top bar shows it). */
+  capReached: boolean;
 }
 
 export interface AiCheck {
@@ -52,7 +54,7 @@ export class AiStatus {
 
   async check(refresh = false): Promise<AiCheck> {
     const checkedAt = (this.o.now?.() ?? new Date()).toISOString();
-    const base = { checkedAt, lastQuota: null, warnings: [] as string[] };
+    const base = { checkedAt, lastQuota: null, capReached: false, warnings: [] as string[] };
     const read = await this.profiles.read();
     if (!read.ok) return { status: { ...base, ready: false, profile: null, key: 'not-needed', blockers: [read.problem] }, profile: null, claude: null };
     const p = read.file.profiles.find((x) => x.id === read.file.active);
@@ -66,7 +68,7 @@ export class AiStatus {
       blockers.push(...cs.blockers);
       warnings.push(...cs.warnings);
       return {
-        status: { checkedAt, ready: blockers.length === 0, profile: { id: p.id, name: p.name, kind: p.kind, model: null, host: null }, key: 'not-needed', blockers, warnings, lastQuota: null },
+        status: { checkedAt, ready: blockers.length === 0, profile: { id: p.id, name: p.name, kind: p.kind, model: null, host: null }, key: 'not-needed', blockers, warnings, lastQuota: null, capReached: false },
         profile: p,
         claude: cs,
       };
@@ -105,6 +107,7 @@ export class AiStatus {
         blockers,
         warnings,
         lastQuota: await this.usage.lastQuota(p.id),
+        capReached: cap.reached,
       },
       profile: p,
       claude: null,

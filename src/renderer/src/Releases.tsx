@@ -329,6 +329,7 @@ function ReviewBox({ slug, kind, proposalId, staleImpact, onClose, onDone }: {
           {!view.intact && (
             <p className="error small-text" role="alert" data-testid="rel-review-damaged">This proposal was changed after the AI job wrote it. It can only be rejected.</p>
           )}
+          {view.fallback && <p className="note warn-text small-text" data-testid="rel-review-fallback">{view.fallback.warning}</p>}
           <pre className="rel-review-text" data-testid="rel-review-text">{view.text}</pre>
           {view.approvedText !== null && (
             <>

@@ -260,11 +260,12 @@ if (!app.requestSingleInstanceLock()) {
     const aiSession = session.fromPartition('qawb-ai');
     const aiFetch = (url: string, init: RequestInit): Promise<Response> => aiSession.fetch(url, init);
     const aiUserAgent = `QA-Workbench/${app.getVersion()}`;
+    const aiAnswers = new AiAnswers(userStore, aiQueue);
     const aiEngine = createEngineDeps({
       profiles: aiProfiles,
       secrets,
       usage: aiUsage,
-      answers: new AiAnswers(userStore, aiQueue),
+      answers: aiAnswers,
       fetch: aiFetch,
       userAgent: aiUserAgent,
     });
@@ -296,12 +297,17 @@ if (!app.requestSingleInstanceLock()) {
       engine: aiEngine,
     });
     releaseAi.register();
-    // Release proposal review (F2-03b): journaled approvals; the approver is the QA identity in Settings.
-    const releaseReview = new ReleaseReview(currentStore, approvals, () =>
-      workbenchSettings.get().then(
-        (w) => w.form.qaIdentity.name,
-        () => null,
-      ),
+    // Release proposal review (F2-03b): journaled approvals; the approver is the QA identity in Settings;
+    // the fallback warning comes from ai-answers.json (UA-12).
+    const releaseReview = new ReleaseReview(
+      currentStore,
+      approvals,
+      () =>
+        workbenchSettings.get().then(
+          (w) => w.form.qaIdentity.name,
+          () => null,
+        ),
+      { answers: aiAnswers },
     );
     notifyJobs(jobs, notifications, { label: (t) => JOB_LABELS[t] ?? t, quietOnSuccess: new Set([RETENTION_JOB]) });
     let retentionTimer: ReturnType<typeof setTimeout> | undefined;

@@ -5,7 +5,8 @@
 //   (G3 B4): a key stored for another address is simply not found, so it can never be sent to a new one.
 // - Every write (file and secrets) runs on one serial queue (G3 B4), shared with the usage ledger.
 // - No method returns a key. Nothing here sends a request; Test connection (UA-11) records its result
-//   through `recordTest`, bound to the origin, model and key it ran against. Callers scrub a message
+//   through `recordTest`, bound to the origin, model, key and request settings (preset, key header) it
+//   ran against; a save that changes those settings clears it (UA-12). Callers scrub a message
 //   before recording it; as a second layer (UA-10) the stored texts (last test, qualification) are
 //   scrubbed of the profile's key when recorded, when the key is replaced or cleared (with the old key,
 //   before it goes), and when shown.
@@ -19,6 +20,7 @@ import { DataFileError, type FileStore } from '../fileStore';
 import { NewerSchemaError } from '../schemaVersionGate';
 import type { SecretStore } from '../secrets/secretStore';
 import { API_KINDS, MODEL_ID_PATTERN, PROFILE_ID_PATTERN, type AI_KINDS, type AUTH_HEADERS } from '../schemas/ai';
+import { defaultOutputTokens, PROFILE_LIMITS as L } from '../../../shared/aiKinds';
 
 export const AI_PROFILES_FILE = 'ai-profiles.json';
 /** Files and folders that prove Claude Code was used before this version (§3.9, corrected at UA-09). */
@@ -134,9 +136,11 @@ export interface ProfilePreset {
   /** Whether a reasoning effort may be chosen. */
   effort: boolean;
   help: string;
+  /** Model ids the form suggests, and the one it fills in (UA-12); none when the provider has too many to list. */
+  models?: readonly string[];
+  defaultModel?: string;
 }
 
-const DEFAULT_OUTPUT = 32_768;
 const DEFAULT_TIMEOUT_S = 300;
 
 export const PROFILE_PRESETS: readonly ProfilePreset[] = [
@@ -192,6 +196,8 @@ export const PROFILE_PRESETS: readonly ProfilePreset[] = [
     requestTimeoutS: ANTHROPIC_PRESET.requestTimeoutS,
     effort: true,
     help: ANTHROPIC_PRESET.help,
+    models: ANTHROPIC_PRESET.models,
+    defaultModel: ANTHROPIC_PRESET.model,
   },
   {
     kind: 'anthropic',
@@ -257,6 +263,16 @@ export interface TestTarget {
   model: string;
   /** `keyFingerprint` of the key sent; null when the profile sends none. */
   keyFingerprint: string | null;
+  /** `testedSettings` of the profile the request was made for. */
+  settings: string;
+}
+
+/**
+ * The settings besides origin and model that decide how a request is made: the preset and the key
+ * header (UA-12, user decision 29 Dec 2026). A test result holds only while both are unchanged.
+ */
+export function testedSettings(p: { preset: string; authHeader: AuthHeader }): string {
+  return `${p.preset}/${p.authHeader}`;
 }
 
 /** A key must be one line without spaces or control characters, at most 4 KB (G3 M3). */
@@ -399,18 +415,17 @@ export class AiProfiles {
       else if (authHeader === 'none' && 'origin' in o && !isLoopback(o.origin)) errors.push('A profile without an API key must point to this computer (localhost).');
       if (input.tokenField !== undefined && input.kind !== 'openai-chat') errors.push('Only Chat Completions profiles have a token field setting.');
       const contextTokens = input.contextTokens ?? preset.contextTokens;
-      if (!Number.isInteger(contextTokens) || contextTokens < 16_384 || contextTokens > 2_000_000) errors.push('The context size must be between 16384 and 2000000 tokens.');
-      // Default: 32 768, but never more than the provider allows or a quarter of the context (a 32k local model gets 8 192).
-      const maxOutputTokens = input.maxOutputTokens ?? Math.min(DEFAULT_OUTPUT, preset.maxOutputCap, Math.max(256, Math.floor(contextTokens / 4)));
-      if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 256 || maxOutputTokens > preset.maxOutputCap) {
-        errors.push(`The output limit must be between 256 and ${preset.maxOutputCap} tokens for this provider.`);
+      if (!Number.isInteger(contextTokens) || contextTokens < L.contextMin || contextTokens > L.contextMax) errors.push(`The context size must be between ${L.contextMin} and ${L.contextMax} tokens.`);
+      const maxOutputTokens = input.maxOutputTokens ?? defaultOutputTokens(contextTokens, preset.maxOutputCap);
+      if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < L.outputMin || maxOutputTokens > preset.maxOutputCap) {
+        errors.push(`The output limit must be between ${L.outputMin} and ${preset.maxOutputCap} tokens for this provider.`);
       } else if (maxOutputTokens >= contextTokens) errors.push('The output limit must be smaller than the context size.');
       const effort = input.reasoningEffort ?? null;
       if (effort !== null && !preset.effort) errors.push('This provider does not take a reasoning effort setting.');
       const requestTimeoutS = input.requestTimeoutS ?? preset.requestTimeoutS;
-      if (!Number.isInteger(requestTimeoutS) || requestTimeoutS < 30 || requestTimeoutS > 900) errors.push('The request timeout must be between 30 and 900 seconds.');
+      if (!Number.isInteger(requestTimeoutS) || requestTimeoutS < L.timeoutMinS || requestTimeoutS > L.timeoutMaxS) errors.push(`The request timeout must be between ${L.timeoutMinS} and ${L.timeoutMaxS} seconds.`);
       const cap = input.dailyTokenCap ?? null;
-      if (cap !== null && (!Number.isInteger(cap) || cap < 10_000 || cap > 1_000_000_000)) errors.push('The daily token cap must be at least 10000 tokens, or off.');
+      if (cap !== null && (!Number.isInteger(cap) || cap < L.capMin || cap > L.capMax)) errors.push(`The daily token cap must be between ${L.capMin} and ${L.capMax} tokens, or off.`);
       if (errors.length || 'error' in o) return errors;
 
       const old = existing as ApiProfile | undefined;
@@ -432,9 +447,10 @@ export class AiProfiles {
       if (old) {
         const oldOrigin = new URL(old.baseUrl).origin;
         if (oldOrigin === o.origin) {
-          // Same address: acceptance, test and qualification stay (status compares model and origin).
+          // Same address: acceptance and qualification stay (status compares model and origin); the last
+          // test stays only while the preset and key header are unchanged (UA-12).
           if (old.privacyAcceptedOrigin) next.privacyAcceptedOrigin = old.privacyAcceptedOrigin;
-          if (old.lastTest) next.lastTest = old.lastTest;
+          if (old.lastTest && testedSettings(old) === testedSettings(next)) next.lastTest = old.lastTest;
           if (old.qualification) next.qualification = old.qualification;
         } else {
           // New address: the old key is deleted and acceptance, test and qualification are cleared (G3 B4).
@@ -546,7 +562,7 @@ export class AiProfiles {
       const t = result.target;
       if (isApi(p)) {
         const origin = new URL(p.baseUrl).origin;
-        if (!t || t.origin !== origin || t.model !== p.model) return [TEST_STALE_TEXT];
+        if (!t || t.origin !== origin || t.model !== p.model || t.settings !== testedSettings(p)) return [TEST_STALE_TEXT];
         let stored: string | null = null;
         if (p.authHeader !== 'none') {
           const k = await this.secrets.get(keyRef(p.id, origin));
@@ -557,7 +573,7 @@ export class AiProfiles {
         if (t.keyFingerprint !== current) return [KEY_CHANGED_TEXT];
         message = scrubSecret(message, stored);
         const cap = result.maxOutputCap;
-        if (cap !== undefined && Number.isInteger(cap) && cap >= 256 && cap < p.maxOutputTokens) p.maxOutputTokens = cap;
+        if (cap !== undefined && Number.isInteger(cap) && cap >= L.outputMin && cap < p.maxOutputTokens) p.maxOutputTokens = cap;
       }
       p.lastTest = {
         at: this.now(),

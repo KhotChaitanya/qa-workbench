@@ -18,7 +18,7 @@
 // - Claude Code: a ClaudeStatus refresh (program, version, sign-in); its last test has no origin or
 //   model (G3r M6).
 import type { SecretStore } from '../secrets/secretStore';
-import { isApi, keyFingerprint, type AiProfiles, type ApiProfile, type ClaudeCodeProfile, type ProfilesView } from './aiProfiles';
+import { isApi, keyFingerprint, testedSettings, type AiProfiles, type ApiProfile, type ClaudeCodeProfile, type ProfilesView } from './aiProfiles';
 import type { AiUsageLedger } from './aiUsage';
 import type { ClaudeStatus } from './claudeStatus';
 import { makeAdapter } from './engineWiring';
@@ -231,7 +231,7 @@ export class ConnectionTest {
     const change = await this.o.profiles.recordTest(p.id, {
       ok: out.passed,
       message,
-      target: { origin: snap.origin, model: snap.model, keyFingerprint: key === null ? null : keyFingerprint(key) },
+      target: { origin: snap.origin, model: snap.model, keyFingerprint: key === null ? null : keyFingerprint(key), settings: testedSettings(snap) },
       ...(cap !== undefined ? { maxOutputCap: cap } : {}),
     });
     return this.recorded(report, change);

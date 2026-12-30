@@ -8,7 +8,7 @@ import { SchemaVersionGate } from '../schemaVersionGate';
 import { SecretStore, type SecretCrypto } from '../secrets/secretStore';
 import type { SourceBaseline } from '../source/sourceSync';
 import { ENGINE_NOT_WIRED_TEXT, ENGINE_TURNS, runAiTask, type AiJobDeps, type AiTask, type EngineDeps } from './aiJob';
-import { AI_PROFILES_FILE, AiProfiles, SerialQueue } from './aiProfiles';
+import { AI_PROFILES_FILE, AiProfiles, SerialQueue, testedSettings } from './aiProfiles';
 import { AiStatus, NO_PROFILE_TEXT } from './aiStatus';
 import { AiUsageLedger } from './aiUsage';
 import type { ClaudeRunInput, ClaudeRunOutcome } from './claudeAdapter';
@@ -250,7 +250,7 @@ describe('runAiTask: dispatch by profile kind (UA-08a, design §2.2, §3.7, §3.
     await profiles.ensure();
     await must(profiles.save({ kind: 'openai-chat', name: 'Local', preset: 'ollama', model: 'llama3' }));
     await must(profiles.acceptPrivacy(API_ID, LOCAL));
-    await must(profiles.recordTest(API_ID, { ok: true, message: 'ok', target: { origin: LOCAL, model: 'llama3', keyFingerprint: null } }));
+    await must(profiles.recordTest(API_ID, { ok: true, message: 'ok', target: { origin: LOCAL, model: 'llama3', keyFingerprint: null, settings: 'ollama/none' } }));
     if (active === 'api') await must(profiles.activate(API_ID));
   };
 
@@ -272,7 +272,7 @@ describe('runAiTask: dispatch by profile kind (UA-08a, design §2.2, §3.7, §3.
       },
       keyRefused: async (snap, message) => {
         s.refused.push(message);
-        await profiles.recordTest(snap.profileId, { ok: false, message, target: { origin: snap.origin, model: snap.model, keyFingerprint: null } });
+        await profiles.recordTest(snap.profileId, { ok: false, message, target: { origin: snap.origin, model: snap.model, keyFingerprint: null, settings: testedSettings(snap) } });
       },
       dailyCap: async () => (s.capChecks++, s.cap),
       fallbackAnswers: async (proposalId, _snap, stats) => void s.answers.push({ proposalId, stats }),
@@ -401,7 +401,7 @@ describe('runAiTask: dispatch by profile kind (UA-08a, design §2.2, §3.7, §3.
 
     await must(profiles.acceptPrivacy('p00000001'));
     await must(profiles.activate(API_ID));
-    await must(profiles.recordTest(API_ID, { ok: false, message: 'Connection refused.', target: { origin: LOCAL, model: 'llama3', keyFingerprint: null } }));
+    await must(profiles.recordTest(API_ID, { ok: false, message: 'Connection refused.', target: { origin: LOCAL, model: 'llama3', keyFingerprint: null, settings: 'ollama/none' } }));
     const api = (await runJob(apiDeps(engine), deltaTask())).info.error!;
     expect(api).toMatch(/^The last connection test of "Local" failed: Connection refused\./);
     expect(api).not.toContain(ADD_PROVIDER_HINT);
@@ -449,7 +449,7 @@ describe('runAiTask: dispatch by profile kind (UA-08a, design §2.2, §3.7, §3.
     expect(e.s.refused).toEqual([AUTH_TEXT_401]);
     expect(await aiStatus.status()).toMatchObject({ ready: false, blockers: [`The last connection test of "Local" failed: ${AUTH_TEXT_401} Fix it and test again.`] });
     expect(r.log).toContain('[ai] provider error: AuthError');
-    await must(profiles.recordTest(API_ID, { ok: true, message: 'ok', target: { origin: LOCAL, model: 'llama3', keyFingerprint: null } }));
+    await must(profiles.recordTest(API_ID, { ok: true, message: 'ok', target: { origin: LOCAL, model: 'llama3', keyFingerprint: null, settings: 'ollama/none' } }));
     await fs.rm(path.join(root, '.jobs'), { recursive: true, force: true }); // the failed job's workspace, kept for diagnosis
 
     // Billing or spend limit: waiting-for-user with the provider's text; the workspace goes.

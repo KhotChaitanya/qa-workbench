@@ -8,11 +8,38 @@
 //   and `record` never rejects (a failed write is a warning).
 import type { FileStore } from '../fileStore';
 import type { DataOf } from '../schemas';
-import { AI_ANSWERS_MAX } from '../schemas/ai';
+import { AI_ANSWERS_MAX, MODEL_ID_PATTERN } from '../schemas/ai';
 import type { SerialQueue } from './aiProfiles';
 import { readTolerant } from './tolerantData';
 
 export const AI_ANSWERS_FILE = 'ai-answers.json';
+
+/** Stored in place of a fallback model name that is not a model id (for example one scrubbed of the API key, UA-12). */
+export const UNNAMED_MODEL = 'unnamed-model';
+const MODEL_ID = new RegExp(MODEL_ID_PATTERN);
+
+/** Fallback model -> turns, every name a valid model id, so one odd name does not lose the whole record. */
+export function storedModelNames(counts: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [name, n] of Object.entries(counts)) {
+    const k = MODEL_ID.test(name) ? name : UNNAMED_MODEL;
+    out[k] = (Object.hasOwn(out, k) ? (out[k] ?? 0) : 0) + n;
+  }
+  return out;
+}
+
+/**
+ * The review screen's warning (§3.4d, UA-12), e.g. "2 of 5 AI turns were answered by claude-x after
+ * claude-sonnet-5-6 declined them (Anthropic's refusal fallback). Check this proposal with extra care."
+ */
+export function fallbackWarning(f: Pick<FallbackAnswers, 'model' | 'turns' | 'fallbackTurns' | 'answeredBy'>): string {
+  const entries = Object.entries(f.answeredBy).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const name = (m: string): string => (m === UNNAMED_MODEL ? 'an unnamed model' : m);
+  const parts = entries.length === 1 ? [name(entries[0]![0])] : entries.map(([m, n]) => `${name(m)} (${n})`);
+  const by = parts.length <= 1 ? (parts[0] ?? 'another model') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]!}`;
+  const one = f.fallbackTurns === 1;
+  return `${f.fallbackTurns} of ${f.turns} AI turn${f.turns === 1 ? '' : 's'} ${one ? 'was' : 'were'} answered by ${by} after ${f.model} declined ${one ? 'it' : 'them'} (Anthropic's refusal fallback). Check this proposal with extra care.`;
+}
 
 export interface FallbackAnswers {
   at: string;

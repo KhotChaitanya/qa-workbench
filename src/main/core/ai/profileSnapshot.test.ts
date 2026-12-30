@@ -38,7 +38,7 @@ const gemini: ApiProfile = {
 };
 
 const apiCheck = (p: ApiProfile, ready = true, blockers: string[] = []): AiCheck => ({
-  status: { checkedAt: 'x', ready, profile: { id: p.id, name: p.name, kind: p.kind, model: p.model, host: new URL(p.baseUrl).host }, key: 'ok', blockers, warnings: [], lastQuota: null },
+  status: { checkedAt: 'x', ready, profile: { id: p.id, name: p.name, kind: p.kind, model: p.model, host: new URL(p.baseUrl).host }, key: 'ok', blockers, warnings: [], lastQuota: null, capReached: false },
   profile: p,
   claude: null,
 });
@@ -92,7 +92,7 @@ describe('takeSnapshot (UA-08a, design §2.2 step 1, §3.11)', () => {
   it('API profile not ready: its first blocker, without the Claude Code hint; no active profile', () => {
     expect(takeSnapshot(apiCheck(gemini, false, ['Enter the API key of "Gemini" in Settings.']))).toEqual({ ok: false, message: 'Enter the API key of "Gemini" in Settings.' });
     expect(takeSnapshot(apiCheck(gemini, false))).toEqual({ ok: false, message: NOT_READY_TEXT });
-    const none: AiCheck = { status: { checkedAt: 'x', ready: false, profile: null, key: 'not-needed', blockers: [NO_PROFILE_TEXT], warnings: [], lastQuota: null }, profile: null, claude: null };
+    const none: AiCheck = { status: { checkedAt: 'x', ready: false, profile: null, key: 'not-needed', blockers: [NO_PROFILE_TEXT], warnings: [], lastQuota: null, capReached: false }, profile: null, claude: null };
     expect(takeSnapshot(none)).toEqual({ ok: false, message: NO_PROFILE_TEXT });
     expect(takeSnapshot({ ...none, status: { ...none.status, blockers: ['AI settings are damaged.'] } })).toEqual({ ok: false, message: 'AI settings are damaged.' });
   });

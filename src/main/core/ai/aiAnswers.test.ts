@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FileStore } from '../fileStore';
 import { SchemaVersionGate } from '../schemaVersionGate';
 import { AI_ANSWERS_MAX } from '../schemas/ai';
-import { AI_ANSWERS_FILE, AiAnswers } from './aiAnswers';
+import { AI_ANSWERS_FILE, AiAnswers, fallbackWarning, storedModelNames, UNNAMED_MODEL } from './aiAnswers';
 import { SerialQueue } from './aiProfiles';
 
 const entry = { profileId: 'p0000000c', model: 'claude-test', turns: 4, fallbackTurns: 1, answeredBy: { 'claude-other': 1 } };
@@ -75,5 +75,28 @@ describe('AiAnswers (userData/ai-answers.json, design §3.4d, G3r M2)', () => {
     await expect(a.record('p-1', { ...entry, answeredBy: {} })).resolves.toBeUndefined();
     expect(await a.get('p-1')).toBeNull();
     expect(warns).toHaveLength(1);
+  });
+});
+
+describe('fallback names and warning (UA-12)', () => {
+  it('stores only model ids: other names become unnamed-model, counts merged, object property names count from 0', () => {
+    expect(storedModelNames({ 'claude-x': 2, 'claude-***': 1, 'a b': 1 })).toEqual({ 'claude-x': 2, [UNNAMED_MODEL]: 2 });
+    expect(storedModelNames(JSON.parse('{"constructor": 1, "__proto__": 2}') as Record<string, number>)).toEqual({ constructor: 1, [UNNAMED_MODEL]: 2 });
+    expect(storedModelNames({})).toEqual({});
+  });
+
+  it('says how many turns came from which model, in plain words', () => {
+    const base = { model: 'claude-sonnet-5-6', turns: 5 };
+    expect(fallbackWarning({ ...base, fallbackTurns: 1, answeredBy: { 'claude-fb': 1 } })).toBe(
+      "1 of 5 AI turns was answered by claude-fb after claude-sonnet-5-6 declined it (Anthropic's refusal fallback). Check this proposal with extra care.",
+    );
+    expect(fallbackWarning({ ...base, fallbackTurns: 4, answeredBy: { 'b-model': 1, 'a-model': 2, [UNNAMED_MODEL]: 1 } })).toBe(
+      "4 of 5 AI turns were answered by a-model (2), b-model (1) and an unnamed model (1) after claude-sonnet-5-6 declined them (Anthropic's refusal fallback). Check this proposal with extra care.",
+    );
+    // Most turns first, then by name: z-model answered more turns, so it comes before a-model.
+    expect(fallbackWarning({ ...base, fallbackTurns: 4, answeredBy: { 'a-model': 1, 'z-model': 3 } })).toContain('answered by z-model (3) and a-model (1) after');
+    expect(fallbackWarning({ model: 'm', turns: 1, fallbackTurns: 1, answeredBy: { [UNNAMED_MODEL]: 1 } })).toBe(
+      "1 of 1 AI turn was answered by an unnamed model after m declined it (Anthropic's refusal fallback). Check this proposal with extra care.",
+    );
   });
 });

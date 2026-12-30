@@ -144,6 +144,20 @@ describe('AgentEngine: normal run', () => {
     expect(r).toMatchObject({ status: 'done', fallbackTurns: 1, turnsByModel: { 'claude-fallback': 1, 'claude-main': 1 } });
     expect(log[0]).toMatch(/^turn 1: claude-fallback \(fallback from claude-main\), tools, 1 call\(s\)/);
   });
+
+  it('a provider naming its model like an object property ("constructor", "__proto__") is counted from 0 (UA-12)', async () => {
+    const { e } = engine([
+      { calls: [write()], model: 'constructor', fallbackFrom: 'claude-main' },
+      { calls: [write()], model: '__proto__', fallbackFrom: 'claude-main' },
+      { calls: [c('finish', {})], model: 'constructor' },
+    ]);
+    const r = await e.run();
+    expect(r.status).toBe('done');
+    expect(r.turnsByModel).toEqual(JSON.parse('{"constructor": 2, "__proto__": 1}'));
+    expect(r.fallbackModels).toEqual(JSON.parse('{"constructor": 1, "__proto__": 1}'));
+    expect(Object.getPrototypeOf(r.fallbackModels)).toBe(Object.prototype);
+    expect(r.fallbackTurns).toBe(2);
+  });
 });
 
 describe('AgentEngine: pairing and strikes', () => {

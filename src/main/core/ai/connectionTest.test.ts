@@ -468,6 +468,19 @@ describe('Test connection: the result belongs to the key, origin and model it ra
     expect((await stored(id)).lastTest).toBeUndefined();
   });
 
+  it('the key header changed while the request ran (UA-12): not saved either', async () => {
+    const id = await profile(OPENAI_CHAT);
+    const { t } = tester([fixture('openai-chat', 'ping-ok')], {
+      wrapFetch: (f) => async (url, init) => {
+        const r = await profiles.save({ ...OPENAI_CHAT, id, authHeader: 'api-key' });
+        if (!r.ok) throw new Error(r.errors.join(' '));
+        return f(url, init);
+      },
+    });
+    expect(await run(t, id)).toMatchObject({ ok: true, notSaved: TEST_STALE_TEXT, report: { passed: true } });
+    expect((await stored(id)).lastTest).toBeUndefined();
+  });
+
   it('a provider text, a tool value and a model name that echo the key are scrubbed before they leave', async () => {
     const id = await profile(OPENAI_CHAT);
     const url = `${OPENAI}/v1/chat/completions`;

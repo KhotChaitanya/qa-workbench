@@ -4,7 +4,7 @@
 // key: a profile view says only whether a key is stored; the key stays in SecretStore and is decrypted
 // for a request inside an AI job.
 import type { IpcResponse } from '../shared/ipc';
-import { isApi, type Change, type LastTest, type ProfileView, type ProfilesView, type Qualification } from './core/ai/aiProfiles';
+import { isApi, type Change, type LastTest, type ProfilePreset, type ProfileView, type ProfilesView, type Qualification } from './core/ai/aiProfiles';
 import type { AiStatusView } from './core/ai/aiStatus';
 import type { ClaudeStatusView } from './core/ai/claudeStatus';
 import type { TestRun } from './core/ai/connectionTest';
@@ -58,6 +58,27 @@ export function profilesDto(v: ProfilesView): ProfilesDto {
   return v.state === 'ok' ? { state: 'ok', active: v.active, profiles: v.profiles.map(profileDto) } : { state: 'damaged', problem: v.problem };
 }
 
+export function presetsDto(presets: readonly ProfilePreset[], untested: ReadonlySet<string>): IpcResponse<'ai.profiles.presets'> {
+  return {
+    presets: presets.map((p) => ({
+      kind: p.kind,
+      id: p.id,
+      label: p.label,
+      baseUrl: p.baseUrl,
+      authHeaders: [...p.authHeaders],
+      tokenField: p.tokenField ?? null,
+      contextTokens: p.contextTokens,
+      maxOutputCap: p.maxOutputCap,
+      requestTimeoutS: p.requestTimeoutS,
+      effort: p.effort,
+      help: p.help,
+      models: [...(p.models ?? [])],
+      defaultModel: p.defaultModel ?? null,
+      untested: untested.has(p.kind),
+    })),
+  };
+}
+
 export function changeDto(c: Change): IpcResponse<'ai.profiles.save'> {
   return c.ok ? { ok: true, view: profilesDto(c.view) } : { ok: false, errors: [...c.errors] };
 }
@@ -90,6 +111,7 @@ export function statusDto(s: AiStatusView): IpcResponse<'ai.status'> {
     blockers: [...s.blockers],
     warnings: [...s.warnings],
     lastQuota: s.lastQuota && { at: s.lastQuota.at, resetsAt: s.lastQuota.resetsAt },
+    capReached: s.capReached,
   };
 }
 

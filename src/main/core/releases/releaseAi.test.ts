@@ -547,7 +547,7 @@ describe('release jobs on an API profile: real engine wiring, hand-written Gemin
     for (const r of [
       await profiles.setKey(profileId, KEY),
       await profiles.acceptPrivacy(profileId, origin),
-      await profiles.recordTest(profileId, { ok: true, message: 'ok', target: { origin, model: 'gemini-test', keyFingerprint: keyFingerprint(KEY) } }),
+      await profiles.recordTest(profileId, { ok: true, message: 'ok', target: { origin, model: 'gemini-test', keyFingerprint: keyFingerprint(KEY), settings: 'gemini/x-goog-api-key' } }),
       await profiles.activate(profileId),
     ]) if (!r.ok) throw new Error(JSON.stringify(r));
     const aiStatus = new AiStatus(profiles, secrets, { status: async () => Promise.reject(new Error('Claude Code is not used here')) }, usage);

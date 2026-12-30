@@ -8,11 +8,14 @@
 //   reject  -> only the proposal becomes `rejected`.
 //   The hash the approver saw is checked against the proposal inside the queue ("changed since proposal").
 // - The approver is the QA identity from Settings (FRS §2: single local user, self-asserted).
+// - view also carries the fallback warning of the proposal's AI job, when turns were answered by a
+//   provider fallback model (ai-answers.json on this machine; Universal AI §3.4d, UA-12).
 import { randomUUID } from 'node:crypto';
 import { stringify as stringifyYaml } from 'yaml';
 import type { FileStore } from '../fileStore';
 import { ApprovalRefused, type ApprovalFileInput, type ApplyResult, type ApprovalService } from '../approvals/approvalService';
 import { ConflictError, currentHash } from '../approvals/projectQueue';
+import { fallbackWarning, type AiAnswers } from '../ai/aiAnswers';
 import { contentHash, PROPOSAL_FILE, type ProposalType } from '../ai/proposals';
 import type { DataOf } from '../schemas';
 import { locationOf } from './releaseNotes';
@@ -46,6 +49,8 @@ export interface ReviewView {
   intact: boolean;
   /** The version in the release folder now, or null. */
   approvedText: string | null;
+  /** Turns of the proposal's AI job answered by a provider fallback model (recorded on this machine only, §3.4d), or null. */
+  fallback: { turns: number; fallbackTurns: number; warning: string } | null;
 }
 
 export interface DecideRequest {
@@ -67,8 +72,16 @@ export class ReleaseReview {
     private readonly approvals: Pick<ApprovalService, 'apply'>,
     /** The QA identity's name, or null when Settings has none. */
     private readonly approver: () => Promise<string | null>,
-    private readonly newId: () => string = randomUUID,
+    private readonly o: {
+      newId?: () => string;
+      /** Fallback answers per proposal (ai-answers.json, UA-12); without it no fallback warning is shown. */
+      answers?: Pick<AiAnswers, 'get'>;
+    } = {},
   ) {}
+
+  private newId(): string {
+    return (this.o.newId ?? randomUUID)();
+  }
 
   async view(slug: string, kind: ReleaseAiKind, proposalId: string): Promise<ReviewView> {
     const store = this.store();
@@ -79,7 +92,10 @@ export class ReleaseReview {
       if (e.code === 'ENOENT') return null;
       throw e;
     });
-    return { id: p.id, kind, releaseId: r.id, releaseLabel: r.label, createdAt: p.createdAt, status: p.status, contentHash: p.contentHash, file: KIND[kind].file, text, intact, approvedText };
+    // A warning only: an unreadable answers file never blocks the review.
+    const fb = (await this.o.answers?.get(p.id).catch(() => null)) ?? null;
+    const fallback = fb && fb.fallbackTurns > 0 ? { turns: fb.turns, fallbackTurns: fb.fallbackTurns, warning: fallbackWarning(fb) } : null;
+    return { id: p.id, kind, releaseId: r.id, releaseLabel: r.label, createdAt: p.createdAt, status: p.status, contentHash: p.contentHash, file: KIND[kind].file, text, intact, approvedText, fallback };
   }
 
   async decide(slug: string, req: DecideRequest): Promise<DecideResult> {

@@ -96,6 +96,11 @@ function kb(chars: number): string {
   return chars < 1024 ? `${chars} B` : `${Math.round(chars / 1024)} KB`;
 }
 
+/** Adds one turn to a per-model count. The provider names the model, so only own keys count: "constructor" or "__proto__" start from 0. */
+function countOne(counts: Record<string, number>, model: string): Record<string, number> {
+  return { ...counts, [model]: (Object.hasOwn(counts, model) ? (counts[model] ?? 0) : 0) + 1 };
+}
+
 function argStr(call: ToolCall, key: string): string | null {
   const a = call.args as Record<string, unknown> | undefined;
   return a && typeof a[key] === 'string' ? clean(a[key]) : null;
@@ -299,11 +304,9 @@ export class AgentEngine {
         usage: addUsage(this.stats.usage, r.usage),
         usedTokens: this.stats.usedTokens + promptTokens(r.usage) + r.usage.output,
         usageEstimated: this.stats.usageEstimated || r.usageEstimated,
-        turnsByModel: { ...this.stats.turnsByModel, [r.answeredBy.model]: (this.stats.turnsByModel[r.answeredBy.model] ?? 0) + 1 },
+        turnsByModel: countOne(this.stats.turnsByModel, r.answeredBy.model),
         fallbackTurns: this.stats.fallbackTurns + (r.answeredBy.fallbackFrom ? 1 : 0),
-        fallbackModels: r.answeredBy.fallbackFrom
-          ? { ...this.stats.fallbackModels, [r.answeredBy.model]: (this.stats.fallbackModels[r.answeredBy.model] ?? 0) + 1 }
-          : this.stats.fallbackModels,
+        fallbackModels: r.answeredBy.fallbackFrom ? countOne(this.stats.fallbackModels, r.answeredBy.model) : this.stats.fallbackModels,
       };
       this.lastReal = r.usageEstimated ? null : { prompt: promptTokens(r.usage), count };
       this.messages.push(r.message);

@@ -82,8 +82,9 @@ code, .mono { font-family: var(--mono); }
   mask-image: radial-gradient(ellipse 90% 85% at 35% 30%, rgba(0, 0, 0, 0.25) 15%, #000 85%); }
 .shell.setup-shell { grid-template-rows: 1fr; }
 /* Top bar: tabs scroll on their own; the bell sits outside the scroller so its panel is not clipped. */
-.topbar { display: flex; align-items: center; border-bottom: 1px solid var(--border); background: var(--topbar-bg); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); z-index: 5; }
-.tabs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; padding: 0 14px; overflow-x: auto; }
+/* min-width 0: the shell is a grid, so without it the top bar would grow to its content's width and push the controls at its end out of the window. */
+.topbar { display: flex; align-items: center; min-width: 0; border-bottom: 1px solid var(--border); background: var(--topbar-bg); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); z-index: 5; }
+.tabs { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; padding: 0 14px; overflow-x: auto; }
 .brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; padding-right: 16px; margin-right: 6px; border-right: 1px solid var(--border); white-space: nowrap; }
 .brand-mark { width: 9px; height: 9px; border-radius: 2px; background: linear-gradient(135deg, var(--accent-1), var(--accent-2), var(--accent-3)); box-shadow: 0 0 12px var(--accent-dim); }
 .tab { border: 0; background: none; padding: 14px 12px; font: inherit; font-size: 13px; color: var(--text-2); cursor: pointer; border-bottom: 2px solid transparent; border-radius: 0; white-space: nowrap; transition: color 0.15s; }
@@ -186,7 +187,7 @@ button.ghost { background: var(--tint-2); }
 
 /* Projects (F1-01a) */
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.project-select { padding-left: 12px; }
+.project-select { margin-left: auto; padding-left: 12px; }
 .project-select select, .field select, .field textarea { font: inherit; font-size: 13px; color: var(--text); background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px; }
 .project-select select { max-width: 220px; padding: 6px 10px; }
 .field select { font-size: 14px; padding: 10px 12px; }
@@ -423,3 +424,33 @@ fieldset.field { border: none; padding: 0; margin: 0; }
 /* Theme toggle (top bar) */
 .theme-toggle { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; margin-right: 4px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--text-2); cursor: pointer; }
 .theme-toggle:hover:not(:disabled) { color: var(--text); border-color: var(--border); background: var(--tint-3); }
+
+/* AI providers (UA-12) */
+.ai-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin: 10px 0; display: grid; gap: 10px; }
+.ai-card.active { border-color: rgba(134, 239, 172, 0.45); }
+.ai-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.ai-card-name { margin: 0; font-size: 15px; }
+.ai-card-head p { margin: 2px 0 0; }
+.ai-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.ai-chips .chip { margin: 0; }
+.ai-card .src-facts { margin: 0; }
+.ai-card p { margin: 0 0 6px; }
+.ai-card .row-actions, .ai-card-actions { flex-wrap: wrap; align-items: center; }
+.chip.warn-chip { color: var(--warn-text); border-color: rgba(251, 191, 36, 0.45); }
+.ai-key { display: flex; align-items: center; gap: 8px; }
+.ai-key input { flex: 1; min-width: 0; font: inherit; font-size: 13px; color: var(--text); background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+.ai-key input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+.ai-report { border-top: 1px dashed var(--border); padding-top: 8px; }
+.ai-report .reach { margin: 4px 0 6px; }
+.ai-report .reach li.muted { color: var(--text-2); }
+.ai-form { border: 1px solid var(--border-strong); border-radius: 10px; padding: 12px 14px; margin: 10px 0; display: grid; gap: 10px; }
+.ai-form .panel-title { margin: 0; }
+.ai-form p { margin: 0; }
+.ai-advanced summary { cursor: pointer; color: var(--text-2); }
+.ai-add { margin-top: 6px; }
+/* The AI badge takes the free space of the top bar, up to its text (at most 240px of it); the tabs keep their width. In a narrow window it keeps at least its dot and "AI…"; the title has the full text. */
+.ai-badge { display: inline-flex; align-items: center; gap: 6px; flex: 1 1 0; min-width: 3.75rem; max-width: max-content; margin-left: 8px; margin-right: 8px; padding: 4px 10px; font-size: 12px; border-radius: 999px; }
+.ai-badge-text { min-width: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-badge .ai-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
+.ai-badge.ready .ai-dot { background: var(--ok); }
+.ai-badge.paused .ai-dot { background: var(--warn); }

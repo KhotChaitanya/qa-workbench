@@ -20,6 +20,7 @@ import {
   type ProfilesView,
   type SaveInput,
   TEST_STALE_TEXT,
+  testedSettings,
 } from './aiProfiles';
 
 const T0 = new Date('2026-12-29T10:00:00Z');
@@ -193,6 +194,12 @@ describe('AiProfiles: save (§3.8)', () => {
       [gemini({ contextTokens: 32_768, maxOutputTokens: 32_768 }), /smaller than the context/],
       [gemini({ dailyTokenCap: 500 }), /daily token cap/],
       [gemini({ requestTimeoutS: 5 }), /timeout/],
+      // The ranges (PROFILE_LIMITS, UA-12), named in the texts.
+      [gemini({ contextTokens: 8_192 }), /^The context size must be between 16384 and 2000000 tokens\.$/],
+      [gemini({ contextTokens: 3_000_000 }), /^The context size must be between 16384 and 2000000 tokens\.$/],
+      [gemini({ requestTimeoutS: 901 }), /^The request timeout must be between 30 and 900 seconds\.$/],
+      [gemini({ dailyTokenCap: 2_000_000_000 }), /^The daily token cap must be between 10000 and 1000000000 tokens, or off\.$/],
+      [gemini({ maxOutputTokens: 255 }), /^The output limit must be between 256 and 65536 tokens for this provider\.$/],
       [gemini({ preset: 'openai' }), /Unknown provider preset/],
       [gemini({ name: '  ' }), /name/],
       [{ kind: 'claude-code', name: 'Second' }, /already a Claude Code profile/],
@@ -214,7 +221,7 @@ describe('AiProfiles: save (§3.8)', () => {
     const p = await added(profiles, { kind: 'openai-chat', name: 'C', preset: 'custom', baseUrl: 'https://a.example.com/v1', model: 'm1' });
     await profiles.setKey(p.id, KEY);
     await profiles.acceptPrivacy(p.id, 'https://a.example.com');
-    await profiles.recordTest(p.id, { ok: true, message: 'ok', target: { origin: 'https://a.example.com', model: 'm1', keyFingerprint: keyFingerprint(KEY) } });
+    await profiles.recordTest(p.id, { ok: true, message: 'ok', target: { origin: 'https://a.example.com', model: 'm1', keyFingerprint: keyFingerprint(KEY), settings: 'custom/bearer' } });
     const f = await fileOnDisk();
     (f.profiles as Record<string, unknown>[])[1]!.qualification = { at: T0.toISOString(), model: 'm1', evalVersion: 1, passed: true, summary: 's' };
     await store.writeAtomic(AI_PROFILES_FILE, JSON.stringify(f));
@@ -229,6 +236,38 @@ describe('AiProfiles: save (§3.8)', () => {
     const view = ok(await profiles.list()).profiles.find((x) => x.profile.id === p.id)!;
     expect([view.origin, view.key]).toEqual(['https://b.example.com', 'missing']);
   });
+
+  it('a save that changes the preset or the key header at the same address clears the last test; other settings keep it (UA-12)', async () => {
+    const { profiles, secrets } = env();
+    await profiles.ensure();
+    const base = { kind: 'openai-chat', name: 'C', preset: 'custom', baseUrl: 'https://a.example.com/v1', model: 'm1' } as const;
+    const p = await added(profiles, base);
+    await profiles.setKey(p.id, KEY);
+    const target = (settings: string) => ({ origin: 'https://a.example.com', model: 'm1', keyFingerprint: keyFingerprint(KEY), settings });
+    expect(testedSettings(p)).toBe('custom/bearer');
+    expect((await profiles.recordTest(p.id, { ok: true, message: 'ok', target: target('custom/bearer') })).ok).toBe(true);
+
+    // Name, context, output limit, effort, timeout and cap do not change how the request is authenticated or which preset rules apply.
+    let q = await added(profiles, { ...base, id: p.id, name: 'C2', contextTokens: 65_536, maxOutputTokens: 4_096, reasoningEffort: 'low', requestTimeoutS: 120, dailyTokenCap: 50_000 });
+    expect(q.lastTest?.ok).toBe(true);
+
+    // Another key header: the old result no longer says anything; the key (bound to the origin) stays.
+    q = await added(profiles, { ...base, id: p.id, authHeader: 'api-key' });
+    expect(q.lastTest).toBeUndefined();
+    expect(await secrets.status(keyRef(p.id, 'https://a.example.com'))).toBe('ok');
+    const old = await profiles.recordTest(p.id, { ok: true, message: 'ok', target: target('custom/bearer') });
+    expect(!old.ok && old.errors[0]).toBe(TEST_STALE_TEXT);
+    expect((await profiles.recordTest(p.id, { ok: true, message: 'ok', target: target('custom/api-key') })).ok).toBe(true);
+
+    // Another preset at the same address (OpenAI preset → Custom with the OpenAI address).
+    const o = await added(profiles, { kind: 'openai-chat', name: 'O', preset: 'openai', model: 'gpt-test' });
+    await profiles.setKey(o.id, KEY);
+    const ot = { origin: 'https://api.openai.com', model: 'gpt-test', keyFingerprint: keyFingerprint(KEY), settings: 'openai/bearer' };
+    expect((await profiles.recordTest(o.id, { ok: true, message: 'ok', target: ot })).ok).toBe(true);
+    const moved = await added(profiles, { kind: 'openai-chat', id: o.id, name: 'O', preset: 'custom', baseUrl: 'https://api.openai.com/v1', model: 'gpt-test' });
+    expect([moved.preset, moved.lastTest]).toEqual(['custom', undefined]);
+    expect(await secrets.status(keyRef(o.id, 'https://api.openai.com'))).toBe('ok');
+  });
 });
 
 describe('AiProfiles: keys (§3.8, G3 B4, M3)', () => {
@@ -237,7 +276,7 @@ describe('AiProfiles: keys (§3.8, G3 B4, M3)', () => {
     await profiles.ensure();
     const p = await added(profiles);
     await profiles.setKey(p.id, 'AIzaOlderKey-0123456789');
-    await profiles.recordTest(p.id, { ok: true, message: 'ok', target: { origin: 'https://generativelanguage.googleapis.com', model: 'gemini-test', keyFingerprint: keyFingerprint('AIzaOlderKey-0123456789') } });
+    await profiles.recordTest(p.id, { ok: true, message: 'ok', target: { origin: 'https://generativelanguage.googleapis.com', model: 'gemini-test', keyFingerprint: keyFingerprint('AIzaOlderKey-0123456789'), settings: 'gemini/x-goog-api-key' } });
     expect(ok(await profiles.list()).profiles[1]!.profile.lastTest?.ok).toBe(true);
     const r = await profiles.setKey(p.id, `  ${KEY}\n`);
     expect(r.ok).toBe(true);
@@ -298,9 +337,9 @@ describe('AiProfiles: stored texts never keep the key (UA-10, a second layer beh
     await profiles.ensure();
     const p = await added(profiles);
     await profiles.setKey(p.id, KEY);
-    await profiles.recordTest(p.id, { ok: false, message: `HTTP 400: key ${KEY} invalid; ends ${KEY.slice(-10)}`, target: { origin: G, model: 'gemini-test', keyFingerprint: keyFingerprint(KEY) } });
+    await profiles.recordTest(p.id, { ok: false, message: `HTTP 400: key ${KEY} invalid; ends ${KEY.slice(-10)}`, target: { origin: G, model: 'gemini-test', keyFingerprint: keyFingerprint(KEY), settings: 'gemini/x-goog-api-key' } });
     expect(ok(await profiles.list()).profiles[1]!.profile.lastTest!.message).toBe('HTTP 400: key *** invalid; ends ***');
-    await profiles.recordTest(p.id, { ok: false, message: `${'x'.repeat(495)}${KEY}`, target: { origin: G, model: 'gemini-test', keyFingerprint: keyFingerprint(KEY) } });
+    await profiles.recordTest(p.id, { ok: false, message: `${'x'.repeat(495)}${KEY}`, target: { origin: G, model: 'gemini-test', keyFingerprint: keyFingerprint(KEY), settings: 'gemini/x-goog-api-key' } });
     expect((await stored(p.id)).lastTest!.message).toBe(`${'x'.repeat(495)}***`);
     expect(await rawFile()).not.toContain(KEY.slice(0, 5));
   });
@@ -372,13 +411,13 @@ describe('AiProfiles: acceptance, activation, removal, tests (§2.1, G3r B2)', (
     const G = 'https://generativelanguage.googleapis.com';
     await profiles.setKey(p.id, KEY);
     const fp = keyFingerprint(KEY);
-    for (const stale of [{ target: { origin: 'https://old.example.com', model: 'gemini-test', keyFingerprint: fp } }, { target: { origin: G, model: 'gemini-old', keyFingerprint: fp } }, {}]) {
+    for (const stale of [{ target: { origin: 'https://old.example.com', model: 'gemini-test', keyFingerprint: fp, settings: 'gemini/x-goog-api-key' } }, { target: { origin: G, model: 'gemini-old', keyFingerprint: fp, settings: 'gemini/x-goog-api-key' } }, { target: { origin: G, model: 'gemini-test', keyFingerprint: fp, settings: 'gemini/bearer' } }, {}]) {
       const r = await profiles.recordTest(p.id, { ok: false, message: 'HTTP 401', ...stale });
       expect(!r.ok && r.errors[0]).toBe(TEST_STALE_TEXT);
     }
     expect(ok(await profiles.list()).profiles[1]!.profile.lastTest).toBeUndefined();
-    expect((await profiles.recordTest(p.id, { ok: true, message: 'ok', target: { origin: G, model: 'gemini-test', keyFingerprint: fp } })).ok).toBe(true);
-    expect((await profiles.recordTest('p0000ffff', { ok: true, message: 'ok', target: { origin: G, model: 'gemini-test', keyFingerprint: fp } })).ok).toBe(false);
+    expect((await profiles.recordTest(p.id, { ok: true, message: 'ok', target: { origin: G, model: 'gemini-test', keyFingerprint: fp, settings: 'gemini/x-goog-api-key' } })).ok).toBe(true);
+    expect((await profiles.recordTest('p0000ffff', { ok: true, message: 'ok', target: { origin: G, model: 'gemini-test', keyFingerprint: fp, settings: 'gemini/x-goog-api-key' } })).ok).toBe(false);
   });
 
   it('records a test result only for the key it ran with (UA-11): a replaced, removed or missing key, or a keyless result, is refused', async () => {
@@ -386,7 +425,7 @@ describe('AiProfiles: acceptance, activation, removal, tests (§2.1, G3r B2)', (
     await profiles.ensure();
     const p = await added(profiles);
     const G = 'https://generativelanguage.googleapis.com';
-    const at = (keyFp: string | null) => ({ ok: true, message: 'ok', target: { origin: G, model: 'gemini-test', keyFingerprint: keyFp } });
+    const at = (keyFp: string | null) => ({ ok: true, message: 'ok', target: { origin: G, model: 'gemini-test', keyFingerprint: keyFp, settings: 'gemini/x-goog-api-key' } });
     const refusedWith = async (r: Promise<{ ok: boolean; errors?: string[] }>) => {
       const x = await r;
       return x.ok ? 'recorded' : x.errors?.[0];
@@ -405,7 +444,7 @@ describe('AiProfiles: acceptance, activation, removal, tests (§2.1, G3r B2)', (
 
     // A keyless local server: only a result that sent no key counts.
     const local = await added(profiles, { kind: 'openai-chat', name: 'Local', preset: 'ollama', model: 'llama3' });
-    const L = { origin: 'http://localhost:11434', model: 'llama3' };
+    const L = { origin: 'http://localhost:11434', model: 'llama3', settings: 'ollama/none' };
     expect(await refusedWith(profiles.recordTest(local.id, { ok: true, message: 'ok', target: { ...L, keyFingerprint: keyFingerprint(KEY) } }))).toBe(KEY_CHANGED_TEXT);
     expect(await refusedWith(profiles.recordTest(local.id, { ok: true, message: 'ok', target: { ...L, keyFingerprint: null } }))).toBe('recorded');
     // The fingerprint names the key without holding it.
@@ -418,7 +457,7 @@ describe('AiProfiles: acceptance, activation, removal, tests (§2.1, G3r B2)', (
     await profiles.ensure();
     const p = await added(profiles, { kind: 'anthropic', name: 'Claude API', preset: 'anthropic', model: 'claude-sonnet-5-6', maxOutputTokens: 32_768 });
     await profiles.setKey(p.id, KEY);
-    const A = { origin: 'https://api.anthropic.com', model: 'claude-sonnet-5-6' };
+    const A = { origin: 'https://api.anthropic.com', model: 'claude-sonnet-5-6', settings: 'anthropic/x-api-key' };
     const outputLimit = async () => (ok(await profiles.list()).profiles.find((x) => x.profile.id === p.id)!.profile as ApiProfile).maxOutputTokens;
     // Refused (another key): nothing changes.
     expect((await profiles.recordTest(p.id, { ok: true, message: 'ok', target: { ...A, keyFingerprint: keyFingerprint('AIzaOlderKey-0123456789') }, maxOutputCap: 8_192 })).ok).toBe(false);
@@ -434,8 +473,8 @@ describe('AiProfiles: acceptance, activation, removal, tests (§2.1, G3r B2)', (
     await profiles.ensure();
     const p = await added(profiles);
     await profiles.setKey(p.id, KEY);
-    await profiles.recordTest(p.id, { ok: false, message: 'x'.repeat(600), target: { origin: 'https://generativelanguage.googleapis.com', model: 'gemini-test', keyFingerprint: keyFingerprint(KEY) } });
-    await profiles.recordTest('p00000001', { ok: true, message: 'Claude Code ready', target: { origin: 'https://x', model: 'y', keyFingerprint: null } });
+    await profiles.recordTest(p.id, { ok: false, message: 'x'.repeat(600), target: { origin: 'https://generativelanguage.googleapis.com', model: 'gemini-test', keyFingerprint: keyFingerprint(KEY), settings: 'gemini/x-goog-api-key' } });
+    await profiles.recordTest('p00000001', { ok: true, message: 'Claude Code ready', target: { origin: 'https://x', model: 'y', keyFingerprint: null, settings: 'x/none' } });
     const v = ok(await profiles.list()).profiles;
     expect(v[1]!.profile.lastTest).toMatchObject({ ok: false, origin: 'https://generativelanguage.googleapis.com', model: 'gemini-test' });
     expect(v[1]!.profile.lastTest!.message.length).toBe(500);
