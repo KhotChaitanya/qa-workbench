@@ -3,12 +3,12 @@ import { invoke } from './api';
 import type { IpcResponse } from '../../shared/ipc';
 import { excludeListProblems } from '../../shared/sourceExcludes';
 import { AiPanel } from './AiProviders';
-import { AboutPanel, DataFolderPanel } from './SettingsAbout';
+import { DataFolderPanel } from './SettingsAbout';
 import { JiraPanel } from './SettingsJira';
 import { WorkbenchPanel } from './SettingsWorkbench';
 
 // Settings tab (FR-17): AI providers (F1-06a, UA-10, UA-12: AiProviders.tsx), identity, run defaults and production blocklists, Jira,
-// excluded source files (F1-05b), data folder and About (F1-06b).
+// excluded source files (F1-05b) and the data folder (F1-06b). The About facts moved to the About tab (About.tsx).
 export function SettingsPage() {
   return (
     <section className="settings" aria-label="Settings">
@@ -17,7 +17,6 @@ export function SettingsPage() {
       <JiraPanel />
       <SourceExcludesPanel />
       <DataFolderPanel />
-      <AboutPanel />
     </section>
   );
 }

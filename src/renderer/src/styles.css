@@ -87,6 +87,11 @@ code, .mono { font-family: var(--mono); }
 .tabs { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; padding: 0 14px; overflow-x: auto; }
 .brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; padding-right: 16px; margin-right: 6px; border-right: 1px solid var(--border); white-space: nowrap; }
 .brand-mark { width: 9px; height: 9px; border-radius: 2px; background: linear-gradient(135deg, var(--accent-1), var(--accent-2), var(--accent-3)); box-shadow: 0 0 12px var(--accent-dim); }
+/* Below 1400 px only the mark shows, so ten tabs fit at the default 1280 px width (about-tab D7). After .brand so it wins. */
+@media (max-width: 1399px) {
+  .brand { gap: 0; padding-right: 10px; }
+  .brand-text { display: none; }
+}
 .tab { border: 0; background: none; padding: 14px 12px; font: inherit; font-size: 13px; color: var(--text-2); cursor: pointer; border-bottom: 2px solid transparent; border-radius: 0; white-space: nowrap; transition: color 0.15s; }
 .tab:hover { color: var(--text); }
 .tab.active { color: var(--text); border-image: linear-gradient(90deg, var(--accent-1), var(--accent-2), var(--accent-3)) 1; }
@@ -454,3 +459,14 @@ fieldset.field { border: none; padding: 0; margin: 0; }
 .ai-badge .ai-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
 .ai-badge.ready .ai-dot { background: var(--ok); }
 .ai-badge.paused .ai-dot { background: var(--warn); }
+
+/* About tab (about-tab spec): theme variables only, so light and dark both work. */
+.about-lead { margin: 0 0 10px; font-size: 15px; color: var(--text-2); }
+.about-text { margin: 0 0 10px; font-size: 14px; line-height: 1.6; }
+.about-status { margin: 0 0 14px; }
+.about-list { margin: 6px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.6; }
+.about-principles { list-style: none; display: grid; gap: 8px; margin: 10px 0 0; padding: 0; font-size: 13px; line-height: 1.55; }
+.about-principles li { display: grid; grid-template-columns: 40px 1fr; column-gap: 12px; align-items: start; }
+.about-principles .chip { margin: 1px 0 0; padding: 1px 0; text-align: center; }
+.about-links button.link { padding: 0; font-size: 13px; }
+.about-open-error { margin-top: 10px; }

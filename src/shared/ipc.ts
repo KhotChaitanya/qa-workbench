@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { AI_KINDS, API_KINDS, AUTH_HEADERS, EFFORTS, PROFILE_ID_PATTERN, TOKEN_FIELDS } from './aiKinds';
 import type { Channel } from './channels';
+import { LINK_TARGETS } from './links';
 
 const empty = z.object({}).strict();
 
@@ -664,8 +665,14 @@ export const ipcSchemas = {
   'jira.clear': { request: empty, response: jiraView },
   /** GET /rest/api/3/myself from the main process; only the display name comes back. */
   'jira.test': { request: empty, response: z.union([z.object({ ok: z.literal(true), displayName: z.string().nullable() }), z.object({ ok: z.literal(false), error: z.string() })]) },
-  /** Opens the latest GitHub Release page in the browser (FR-17 AC4); the URL is fixed in the main process. */
-  'app.openReleases': { request: empty, response: z.object({ ok: z.literal(true) }) },
+  /**
+   * Opens one of the fixed addresses in links.ts in the browser (About tab; "Check for new release" is FR-17 AC4).
+   * The request names only a key from the list; the main process looks up the address.
+   */
+  'app.openLink': {
+    request: z.object({ target: z.enum(LINK_TARGETS) }).strict(),
+    response: z.union([z.object({ ok: z.literal(true) }).strict(), z.object({ ok: z.literal(false), error: z.string() }).strict()]),
+  },
   /** Test-account registry of a project (F1-07, FR-13): accounts and whether a password is stored (never the password). */
   'accounts.list': { request: z.object({ slug }).strict(), response: accountsList },
   /** Manual account (FR-13 AC5): stored `active`; the password goes to SecretStore only. */

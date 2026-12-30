@@ -7,12 +7,13 @@ import { DiskBanner } from './DiskBanner';
 import { ProjectSelector, ProjectsPage, type ProjectList } from './Projects';
 import { DataFolderSetup, DataFolderWarnings, ReadOnlyBanner } from './DataFolderSetup';
 import { SettingsPage } from './Settings';
+import { AboutPage } from './About';
 import { AI_CHANGED_EVENT, topBarText } from './aiForm';
 import { TestCasesPanel } from './TestCases';
 import type { DataFolderStatusDto, IpcResponse } from '../../shared/ipc';
 
-// Tabs from design §1. Each becomes a feature module in later tasks.
-export const TABS = ['Config', 'Knowledge', 'Test Design', 'Automation', 'Run', 'Results', 'Dashboard', 'Explore', 'Settings'] as const;
+// Tabs from design §1, plus About (about-tab spec). Each becomes a feature module in later tasks.
+export const TABS = ['Config', 'Knowledge', 'Test Design', 'Automation', 'Run', 'Results', 'Dashboard', 'Explore', 'Settings', 'About'] as const;
 type Tab = (typeof TABS)[number];
 
 export function App() {
@@ -96,7 +97,9 @@ export function App() {
       <header className="topbar">
         <nav className="tabs" aria-label="Main">
           <span className="brand" aria-hidden="true">
-            <span className="brand-mark" /> QA Workbench
+            {/* Below 1400 px only the mark shows (styles.css), so ten tabs fit at the default width. */}
+            <span className="brand-mark" />
+            <span className="brand-text">QA Workbench</span>
           </span>
           {TABS.map((t) => (
             <button key={t} className={t === tab ? 'tab active' : 'tab'} onClick={() => setTab(t)} aria-current={t === tab ? 'page' : undefined}>
@@ -121,6 +124,8 @@ export function App() {
           projects.selected ? <TestCasesPanel key={projects.selected} slug={projects.selected} /> : <p className="muted">Select a project first.</p>
         ) : tab === 'Settings' ? (
           <SettingsPage />
+        ) : tab === 'About' ? (
+          <AboutPage />
         ) : (
           <p className="muted">Not built yet.</p>
         )}

@@ -18,9 +18,7 @@ import type { JiraSettings } from './core/jira/jiraSettings';
 import type { WorkbenchSettings } from './core/settings/workbenchSettings';
 import { SCHEMA_VERSION } from './core/schemas';
 import { SecretUnavailableError } from './core/secrets/secretStore';
-
-/** "Check for new release" (FR-17 AC4): a fixed address, never one from the renderer. */
-export const RELEASES_URL = 'https://github.com/KhotChaitanya/qa-workbench/releases/latest';
+import { LINKS, OPEN_FAILED_TEXT } from '../shared/links';
 import { ReleaseError, type ReleaseNotes } from './core/releases/releaseNotes';
 import { ReleaseAiError, type ReleaseAi } from './core/releases/releaseAi';
 import { ReviewError, type ReleaseReview } from './core/releases/releaseReview';
@@ -323,9 +321,15 @@ export function registerIpc(devOrigin: string | undefined, services: Services): 
   handle('accounts.setPassword', devOrigin, (req) => services.accounts.setPassword(req.slug, req.expectedHash, req.alias, req.password));
   handle('accounts.retire', devOrigin, (req) => services.accounts.retire(req.slug, req.expectedHash, req.alias));
   handle('jira.test', devOrigin, () => services.jira.test());
-  handle('app.openReleases', devOrigin, async () => {
-    await shell.openExternal(RELEASES_URL);
-    return { ok: true as const };
+  // About tab: a fixed address from links.ts, never one from the renderer. The OS error text is not shown.
+  handle('app.openLink', devOrigin, async ({ target }) => {
+    if (!Object.hasOwn(LINKS, target)) return { ok: false as const, error: OPEN_FAILED_TEXT }; // the schema's enum already refuses it
+    try {
+      await shell.openExternal(LINKS[target].url);
+      return { ok: true as const };
+    } catch {
+      return { ok: false as const, error: OPEN_FAILED_TEXT };
+    }
   });
   // AI (UA-10, Universal AI §3.8): every response is built field by field in aiIpc.ts and never holds a key.
   handle('ai.status', devOrigin, async (req) => statusDto(await services.ai.status.status(req.refresh)));
